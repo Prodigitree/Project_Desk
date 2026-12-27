@@ -10,7 +10,17 @@ function getRepo(env: Env): string {
   return (env.GITHUB_REPO ?? DEFAULT_REPO).trim();
 }
 
-function getOrigin(urlStr: string): string {
+function getOrigin(urlStr: string, forwardedOrigin?: string | null): string {
+  if (forwardedOrigin) {
+    try {
+      const parsed = new URL(forwardedOrigin.trim());
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return `${parsed.protocol}//${parsed.host}`;
+      }
+    } catch {
+      // ignore invalid header and fall back to request URL origin
+    }
+  }
   const url = new URL(urlStr);
   return `${url.protocol}//${url.host}`;
 }
@@ -30,7 +40,7 @@ function rewriteReleaseUrl(rawUrl: string, repo: string, origin: string): string
 // Public Tauri updater manifest proxy with China-accelerated download URLs
 updatesRouter.get("/latest.json", async (c) => {
   const repo = getRepo(c.env);
-  const origin = getOrigin(c.req.url);
+  const origin = getOrigin(c.req.url, c.req.header("x-forwarded-origin"));
   const upstreamUrl = `https://github.com/${repo}/releases/latest/download/latest.json`;
 
   const res = await fetch(upstreamUrl, {
@@ -67,7 +77,7 @@ updatesRouter.get("/latest.json", async (c) => {
 // Public Android APK update manifest
 updatesRouter.get("/android.json", async (c) => {
   const repo = getRepo(c.env);
-  const origin = getOrigin(c.req.url);
+  const origin = getOrigin(c.req.url, c.req.header("x-forwarded-origin"));
   const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
 
   const res = await fetch(apiUrl, {

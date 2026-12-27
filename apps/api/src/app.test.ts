@@ -310,6 +310,18 @@ describe("Project Desk API integration", () => {
         android.download_url,
         "https://desk.example.com/updates/download/v0.3.0/project-desk-v0.3.0.apk"
       );
+
+      const forwardedRes = await app.request(
+        "https://desk.example.com/updates/android.json",
+        { headers: { "x-forwarded-origin": "https://cn.example.edgeone.app" } },
+        env
+      );
+      assert.equal(forwardedRes.status, 200);
+      const forwarded = (await forwardedRes.json()) as any;
+      assert.equal(
+        forwarded.download_url,
+        "https://cn.example.edgeone.app/updates/download/v0.3.0/project-desk-v0.3.0.apk"
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -371,7 +383,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.12.0");
+    assert.equal(dump.version, "0.12.1");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -677,7 +689,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.12.0");
+    assert.equal(exported.version, "0.12.1");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 

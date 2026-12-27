@@ -317,7 +317,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.12.0</span>
+                <span>v0.12.1</span>
                 {todayInfo && (
                   <>
                     <span className="text-slate-600 dark:text-slate-300">

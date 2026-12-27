@@ -23,7 +23,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.12.0";
+const CURRENT_VERSION = "0.12.1";
 
 type SettingsTab =
   | "appearance"
@@ -134,9 +134,14 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     setNewAliasDrafts((prev) => ({ ...prev, [profileId]: "" }));
   };
 
-  const baseApi = (draft.apiUrl || "https://project-desk-api.prodigitree.workers.dev")
-    .trim()
-    .replace(/\/+$/, "");
+  const defaultOrigin =
+    typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1" &&
+    !window.location.hostname.endsWith(".pages.dev")
+      ? window.location.origin
+      : "https://project-desk-api.prodigitree.workers.dev";
+  const baseApi = (draft.apiUrl || defaultOrigin).trim().replace(/\/+$/, "");
 
   const copyText = async (key: string, text: string) => {
     await navigator.clipboard.writeText(text);
