@@ -292,6 +292,8 @@ export function createApiClient(settings: AppSettings) {
         };
       }
     },
+
+    exportBackup: () => reqText("/api/v1/export"),
   };
 }
 

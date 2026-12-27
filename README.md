@@ -1,4 +1,4 @@
-# Daily: Project Desk (v0.3.0)
+# Daily: Project Desk (v0.4.0)
 
 面向 **「人 + 多 AI 协同」** 的轻量任务与项目同步中枢。
 
@@ -94,7 +94,7 @@ npx wrangler pages deploy dist --project-name=project-desk-web
 - [x] **Phase 1 (v0.1.0)**：Cloudflare 云端数据底座 + 双层日志 + 工作日历（含手动请假覆盖）+ Project Desk MCP & REST API
 - [x] **Phase 2 (v0.2.0)**：Web / PWA 主应用（项目组筛选看板 + 日常 To-Do + 项目简报/决策与一键复制 AI 快照 + 14 天工作日覆盖 + 双层日志 + 防轰炸提醒路由 + 离线只读缓存）
 - [x] **Phase 3 (v0.3.0)**：单公开仓切换 + Cloudflare 国内更新加速代理 + 应用内检查更新 + Tauri v2 跨端客户端骨架 + GitHub Actions CI & Win/Mac/Android 发布流水线
-- [ ] **Phase 4（按需扩展）**：桌面小组件、飞书工具人 API、微信「AI 工具人好友」、极简 JSON 备份导出
+- [x] **Phase 4 (v0.4.0)**：桌面小组件 v1（`?mode=widget` 可拖拽置顶独立 Tauri 窗口 + 浏览器一键预览）、递归嵌套聊天记录解析与入库接口（`POST /api/v1/ingest/chat`，适配飞书/微信合并转发）、全量 JSON 备份导出（`GET /api/v1/export`）
 
 ## 文档
 

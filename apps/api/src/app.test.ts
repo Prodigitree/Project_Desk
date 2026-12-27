@@ -304,4 +304,67 @@ describe("Project Desk API integration", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("ingests nested merged chat into inbox and exports full JSON backup", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPath),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const gRes = await app.request(
+      "/api/v1/groups",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Wanyou" }),
+      },
+      env
+    );
+    const { group } = (await gRes.json()) as any;
+
+    const ingestRes = await app.request(
+      "/api/v1/ingest/chat",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          source: "wechat",
+          group_id: group.id,
+          title: "微信合并转发测试",
+          messages: [
+            {
+              sender: "甲方",
+              content: "转发需求讨论",
+              children: [
+                {
+                  sender: "PM",
+                  content: "把小组件先跑出来看效果",
+                },
+              ],
+            },
+          ],
+        }),
+      },
+      env
+    );
+    assert.equal(ingestRes.status, 201);
+    const { task, parsed } = (await ingestRes.json()) as any;
+    assert.equal(task.status, "inbox");
+    assert.equal(parsed.max_depth, 2);
+    assert.match(task.detail_notes, /\[嵌套第2层\] PM/);
+
+    const exportRes = await app.request("/api/v1/export", {}, env);
+    assert.equal(exportRes.status, 200);
+    assert.match(
+      exportRes.headers.get("content-disposition") ?? "",
+      /project-desk-backup\.json/
+    );
+    const dump = (await exportRes.json()) as any;
+    assert.equal(dump.version, "0.4.0");
+    assert.equal(dump.groups.length, 1);
+    assert.equal(dump.tasks.length, 1);
+    assert.ok(dump.readable_logs.length >= 2);
+    assert.ok(dump.ai_logs.length >= 2);
+  });
 });

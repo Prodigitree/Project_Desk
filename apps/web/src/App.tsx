@@ -10,6 +10,7 @@ import {
   Moon,
   WifiOff,
   CheckCircle2,
+  PanelRight,
 } from "lucide-react";
 import type {
   AiLog,
@@ -39,6 +40,7 @@ import { CalendarLogsView } from "./components/CalendarLogsView";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { SettingsModal } from "./components/SettingsModal";
 import { ReminderToast } from "./components/ReminderToast";
+import { WidgetView } from "./components/WidgetView";
 
 type ViewKey = "kanban" | "todo" | "projects" | "calendar";
 
@@ -54,6 +56,9 @@ const EMPTY_SNAPSHOT: SnapshotResponse = {
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [widgetMode, setWidgetMode] = useState<boolean>(
+    () => new URLSearchParams(window.location.search).get("mode") === "widget"
+  );
   const [view, setView] = useState<ViewKey>("kanban");
   const [snapshot, setSnapshot] = useState<SnapshotResponse>(
     () => loadCachedSnapshot() ?? EMPTY_SNAPSHOT
@@ -230,6 +235,29 @@ export function App() {
     { key: "calendar", label: "日程与日志", icon: CalendarClock },
   ];
 
+  if (widgetMode) {
+    return (
+      <WidgetView
+        groups={snapshot.groups}
+        tasks={snapshot.tasks}
+        events={snapshot.calendar.events}
+        todayInfo={todayInfo}
+        offline={offline}
+        loading={loading}
+        onRefresh={() => void refresh()}
+        onCompleteTask={async (task) => {
+          await api.updateTask(task.id, { status: "done" });
+          await refresh();
+        }}
+        onQuickCapture={async (groupId, title) => {
+          await api.createTask({ group_id: groupId, title, status: "inbox" });
+          await refresh();
+        }}
+        onOpenMain={() => setWidgetMode(false)}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col">
       {/* Header */}
@@ -242,7 +270,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.3.0</span>
+                <span>v0.4.0</span>
                 {todayInfo && (
                   <span
                     className={`rounded px-1.5 py-0.2 font-medium ${
@@ -280,6 +308,13 @@ export function App() {
           </nav>
 
           <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setWidgetMode(true)}
+              title="切换桌面小组件预览"
+              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <PanelRight className="h-4 w-4" />
+            </button>
             <button
               onClick={() => void refresh()}
               disabled={loading}

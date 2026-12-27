@@ -4,7 +4,7 @@ import type { AppSettings } from "../lib/types";
 import { createApiClient } from "../lib/api";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.3.0";
+const CURRENT_VERSION = "0.4.0";
 
 interface SettingsModalProps {
   open: boolean;
@@ -39,6 +39,18 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     } finally {
       setChecking(false);
     }
+  };
+
+  const handleExportBackup = async () => {
+    const api = createApiClient(draft);
+    const jsonText = await api.exportBackup();
+    const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `project-desk-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -132,15 +144,25 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                   当前版本：v{CURRENT_VERSION}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleCheckUpdate()}
-                disabled={checking}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
-                检查更新
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleExportBackup()}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <Download className="h-3 w-3" />
+                  导出备份
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckUpdate()}
+                  disabled={checking}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
+                  检查更新
+                </button>
+              </div>
             </div>
             {updateInfo.checked && (
               <div className="mt-2 text-[11px] text-slate-600 dark:text-slate-300">

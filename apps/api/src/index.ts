@@ -9,6 +9,7 @@ import { logsRouter } from "./routes/logs.ts";
 import { devicesRouter, remindersRouter } from "./routes/reminders.ts";
 import { snapshotRouter } from "./routes/snapshot.ts";
 import { updatesRouter } from "./routes/updates.ts";
+import { exportRouter, ingestRouter } from "./routes/ingest.ts";
 
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>();
@@ -16,7 +17,7 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.3.0" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.4.0" })
   );
 
   // Public release update proxy (no API token required)
@@ -49,6 +50,8 @@ export function createApp() {
   app.route("/api/v1/logs", logsRouter);
   app.route("/api/v1/reminders", remindersRouter);
   app.route("/api/v1/devices", devicesRouter);
+  app.route("/api/v1/ingest", ingestRouter);
+  app.route("/api/v1/export", exportRouter);
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {
