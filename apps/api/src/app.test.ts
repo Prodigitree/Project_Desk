@@ -233,7 +233,7 @@ describe("Project Desk API integration", () => {
     const env: Env = {
       DB: createTestD1(migrationPath),
       DEV_ALLOW_NO_AUTH: "true",
-      GITHUB_REPO: "Prodigitree/project-desk",
+      GITHUB_REPO: "Prodigitree/Project_Desk",
     };
 
     const originalFetch = globalThis.fetch;
@@ -247,14 +247,14 @@ describe("Project Desk API integration", () => {
             platforms: {
               "windows-x86_64": {
                 signature: "sig",
-                url: "https://github.com/Prodigitree/project-desk/releases/download/v0.3.0/ProjectDesk_0.3.0_x64-setup.exe",
+                url: "https://github.com/Prodigitree/Project_Desk/releases/download/v0.3.0/ProjectDesk_0.3.0_x64-setup.exe",
               },
             },
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
-      if (url.endsWith("/repos/Prodigitree/project-desk/releases/latest")) {
+      if (url.endsWith("/repos/Prodigitree/Project_Desk/releases/latest")) {
         return new Response(
           JSON.stringify({
             tag_name: "v0.3.0",
@@ -265,7 +265,7 @@ describe("Project Desk API integration", () => {
                 name: "project-desk-v0.3.0.apk",
                 size: 123456,
                 browser_download_url:
-                  "https://github.com/Prodigitree/project-desk/releases/download/v0.3.0/project-desk-v0.3.0.apk",
+                  "https://github.com/Prodigitree/Project_Desk/releases/download/v0.3.0/project-desk-v0.3.0.apk",
               },
             ],
           }),
@@ -361,7 +361,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.4.0");
+    assert.equal(dump.version, "0.4.1");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);

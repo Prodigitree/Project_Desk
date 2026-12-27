@@ -3,7 +3,7 @@ import type { Env } from "../db.ts";
 
 export const updatesRouter = new Hono<{ Bindings: Env }>();
 
-const DEFAULT_REPO = "Prodigitree/project-desk";
+const DEFAULT_REPO = "Prodigitree/Project_Desk";
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 function getRepo(env: Env): string {
