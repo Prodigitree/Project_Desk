@@ -89,7 +89,7 @@ export function TaskDrawer({
 
   // Exclude self and all descendants from parent_id options to prevent cycles
   const parentOptions = useMemo(() => {
-    if (!task) return [{ value: "", label: "无（顶层主框架）" }];
+    if (!task) return [{ value: "", label: "无" }];
     const forbidden = new Set<string>([task.id]);
     let changed = true;
     while (changed) {
@@ -108,7 +108,7 @@ export function TaskDrawer({
         (!projectId || t.project_id === projectId)
     );
     return [
-      { value: "", label: "无（顶层主框架）" },
+      { value: "", label: "无" },
       ...candidates.map((t) => ({ value: t.id, label: t.title })),
     ];
   }, [allTasks, task, groupId, projectId]);
@@ -273,7 +273,7 @@ export function TaskDrawer({
               />
             </div>
             <div className="col-span-2">
-              <label className="mb-1 block text-xs text-slate-500">父级任务（层级归属）</label>
+              <label className="mb-1 block text-xs text-slate-500">父级任务</label>
               <RoundedSelect
                 className="w-full"
                 size="md"
@@ -310,7 +310,7 @@ export function TaskDrawer({
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">
-                截止时间（{settings.timeZone}）
+                截止时间
               </label>
               <input
                 type="datetime-local"
@@ -322,7 +322,7 @@ export function TaskDrawer({
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">
-                提醒时间（{settings.timeZone}）
+                提醒时间
               </label>
               <input
                 type="datetime-local"
@@ -335,23 +335,23 @@ export function TaskDrawer({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-500">一句话下一步</label>
+            <label className="mb-1 block text-xs text-slate-500">下一步</label>
             <input
               value={nextAction}
               disabled={offline}
               onChange={(e) => setNextAction(e.target.value)}
-              placeholder="只写最核心的下一步动作"
+              placeholder="填写下一步动作"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-500">当前卡点（如有）</label>
+            <label className="mb-1 block text-xs text-slate-500">当前卡点</label>
             <input
               value={blocker}
               disabled={offline}
               onChange={(e) => setBlocker(e.target.value)}
-              placeholder="填写后会高亮显示在看板卡片上"
+              placeholder="记录当前阻塞原因"
               className="w-full rounded-lg border border-rose-200 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-rose-500 dark:border-rose-900 dark:bg-slate-800"
             />
           </div>
@@ -424,7 +424,7 @@ export function TaskDrawer({
               className="flex w-full items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300"
             >
               {showNotes ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              详细背景备注（默认折叠，不干扰看板）
+              详细备注
             </button>
             {showNotes && (
               <div className="border-t border-slate-200 p-2 dark:border-slate-800">
@@ -433,7 +433,7 @@ export function TaskDrawer({
                   disabled={offline}
                   onChange={(e) => setDetailNotes(e.target.value)}
                   rows={5}
-                  placeholder="AI 推导过程、长段分析、参考链接等放这里..."
+                  placeholder="补充说明或参考链接..."
                   className="w-full rounded border border-slate-200 p-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
@@ -448,7 +448,7 @@ export function TaskDrawer({
               className="flex w-full items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300"
             >
               {showLogs ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              变更记录（可读日志 + AI 原始轨迹）
+              变更记录
             </button>
             {showLogs && (
               <div className="space-y-2 border-t border-slate-200 p-3 text-xs dark:border-slate-800">

@@ -247,7 +247,7 @@ export function WidgetView({
               ? "离线只读模式"
               : !targetGroupId
                 ? "请先创建项目组"
-                : "随手丢进收集箱（回车）..."
+                : "添加到收集箱..."
           }
           className="flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
         />

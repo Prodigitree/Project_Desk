@@ -76,7 +76,7 @@ export function LogsView({
             }`}
           >
             <User className="h-3.5 w-3.5" />
-            可读日志（给人看）
+            可读日志
           </button>
           <button
             onClick={() => setLayer("ai")}
@@ -87,7 +87,7 @@ export function LogsView({
             }`}
           >
             <Bot className="h-3.5 w-3.5" />
-            原始 AI 日志（直接展开原文）
+            原始 AI 日志
           </button>
         </div>
 

@@ -77,7 +77,7 @@ export function CalendarView({
       return {
         startStr: toYmd(start),
         endStr: toYmd(end),
-        headerTitle: `近两周（${toYmd(start).slice(5)} ~ ${toYmd(end).slice(5)}）`,
+        headerTitle: `${toYmd(start).slice(5)} ~ ${toYmd(end).slice(5)}`,
       };
     }
     const firstOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
@@ -265,8 +265,7 @@ export function CalendarView({
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <h3 className="mb-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {selectedDate} · 工作日设置
-            {selectedDayInfo ? `（当前：${selectedDayInfo.label}）` : ""}
+            {selectedDate} · {selectedDayInfo?.label ?? "工作日设置"}
           </h3>
           {!offline ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -274,7 +273,7 @@ export function CalendarView({
                 value={overrideType}
                 onChange={(v) => setOverrideType(v as OverrideDayType)}
                 options={[
-                  { value: "leave", label: "请假（非工作日）" },
+                  { value: "leave", label: "请假" },
                   { value: "workday", label: "工作日" },
                   { value: "rest", label: "休息" },
                   { value: "holiday", label: "节假日" },
@@ -283,7 +282,7 @@ export function CalendarView({
               <input
                 value={overrideNote}
                 onChange={(e) => setOverrideNote(e.target.value)}
-                placeholder="备注（如：考试请假）"
+                placeholder="备注"
                 className="flex-1 min-w-[140px] rounded-lg border border-slate-200 px-3 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-800"
               />
               <button
@@ -314,7 +313,7 @@ export function CalendarView({
 
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <h3 className="mb-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {selectedDate} · 确定日程（会议 / 考试）
+            {selectedDate} · 日程
           </h3>
           <div className="mb-3 space-y-1.5">
             {selectedDayEvents.map((ev) => (

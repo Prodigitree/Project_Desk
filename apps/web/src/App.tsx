@@ -278,7 +278,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.10.1</span>
+                <span>v0.10.2</span>
                 {todayInfo && (
                   <span
                     className={`rounded px-1.5 font-medium ${
@@ -357,8 +357,8 @@ export function App() {
       {offline && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
           <WifiOff className="mr-1.5 inline h-3.5 w-3.5" />
-          当前离线（只读缓存模式），暂不支持写入。
-          {errorMsg ? `（${errorMsg}）` : ""}
+          当前离线，仅支持只读浏览。
+          {errorMsg ? ` ${errorMsg}` : ""}
         </div>
       )}
 

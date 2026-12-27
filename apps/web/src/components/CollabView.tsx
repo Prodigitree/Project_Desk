@@ -131,7 +131,7 @@ export function CollabView({
 
   const threadOptions = useMemo(
     () => [
-      { value: "main", label: "全局讨论（main）" },
+      { value: "main", label: "全局讨论" },
       ...projects.map((p) => {
         const g = groups.find((x) => x.id === p.group_id);
         return {
@@ -303,7 +303,7 @@ export function CollabView({
               @多AI 协作讨论室
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              先审合理性、可行性与增量，再 @ 不同 AI 分工；所有消息实时同步给 MCP。
+              @ 指定 AI 发起讨论或评审，实时同步至 MCP
             </p>
           </div>
         </div>
@@ -515,7 +515,7 @@ export function CollabView({
           disabled={offline}
           onChange={(e) => setDraft(e.target.value)}
           rows={3}
-          placeholder="写下想法、问题或交接说明，例如：@codex @antigravity 我想把……先判断合理性、可行性和增量"
+          placeholder="输入内容，使用 @ 提及指定 AI..."
           className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs outline-none focus:border-sky-500 focus:bg-white disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
         />
 
@@ -529,7 +529,7 @@ export function CollabView({
                 onClick={onOpenSettings}
                 className="underline hover:text-slate-600 dark:hover:text-slate-200"
               >
-                未配在线评审模型（点击去设置，可选）
+                去配置在线评审模型
               </button>
             )}
           </div>

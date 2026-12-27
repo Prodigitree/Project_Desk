@@ -95,7 +95,7 @@ export function ProjectsView({
             项目组、项目简报与已定决策
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            每个项目自带上下文快照，可一键复制给任意网页端 AI 秒级同步。
+            管理项目简报、已定决策与跨 AI 共享记忆
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -140,13 +140,13 @@ export function ProjectsView({
           <input
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
-            placeholder="项目组名称（如 Wanyou / Daily）"
+            placeholder="项目组名称"
             className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
           />
           <input
             value={groupDesc}
             onChange={(e) => setGroupDesc(e.target.value)}
-            placeholder="简短说明（可选）"
+            placeholder="简短说明"
             className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
           />
           <div className="flex items-center gap-2">
@@ -182,7 +182,7 @@ export function ProjectsView({
 
       {groups.length === 0 && (
         <div className="rounded-xl border border-dashed border-slate-300 py-14 text-center text-sm text-slate-500 dark:border-slate-700">
-          还没有项目组，先点击右上角「新建项目组」（例如 Wanyou、Daily）。
+          还没有项目组，点击右上角新建。
         </div>
       )}
 
@@ -256,7 +256,7 @@ export function ProjectsView({
                   <input
                     value={projRepo}
                     onChange={(e) => setProjRepo(e.target.value)}
-                    placeholder="仓库 URL（可选）"
+                    placeholder="仓库 URL"
                     className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
@@ -264,7 +264,7 @@ export function ProjectsView({
                   value={projBrief}
                   onChange={(e) => setProjBrief(e.target.value)}
                   rows={2}
-                  placeholder="项目简报（一句话现状/目标，供 AI 秒级同步）"
+                  placeholder="项目简报"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
                 />
                 <div className="flex justify-end gap-2">
@@ -378,7 +378,7 @@ export function ProjectsView({
                       <input
                         value={editProjRepo}
                         onChange={(e) => setEditProjRepo(e.target.value)}
-                        placeholder="仓库 URL（可选）"
+                        placeholder="仓库 URL"
                         className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-900"
                       />
                       <textarea
@@ -459,7 +459,7 @@ export function ProjectsView({
                         <input
                           value={decRationale}
                           onChange={(e) => setDecRationale(e.target.value)}
-                          placeholder="简要原因（可选）"
+                          placeholder="简要原因"
                           className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none dark:border-slate-700 dark:bg-slate-900"
                         />
                         <div className="flex justify-end gap-2 pt-1">
@@ -555,7 +555,7 @@ export function ProjectsView({
               <input
                 value={memTitle}
                 onChange={(e) => setMemTitle(e.target.value)}
-                placeholder="记忆标题（例如：操作者身份区分）"
+                placeholder="记忆标题"
                 className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
               />
               <RoundedSelect
@@ -627,7 +627,7 @@ export function ProjectsView({
           ))}
           {memories.length === 0 && (
             <div className="col-span-full rounded-lg border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-800">
-              暂无共享记忆（可通过此处或任意 AI 的 MCP 写入）
+              暂无共享记忆
             </div>
           )}
         </div>

@@ -366,7 +366,7 @@ export function TaskTableView({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索主框架、子模块、任务或卡点..."
+              placeholder="搜索任务或卡点..."
               className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
@@ -780,7 +780,7 @@ export function TaskTableView({
                                   autoFocus
                                   value={childDraft}
                                   onChange={(e) => setChildDraft(e.target.value)}
-                                  placeholder={`为「${task.title}」添加子项（回车保存，Esc 取消）...`}
+                                  placeholder="添加子项..."
                                   onKeyDown={(e) => {
                                     if (e.key === "Escape") setAddingChildOf(null);
                                   }}
@@ -864,7 +864,7 @@ export function TaskTableView({
                   onChange={(e) =>
                     setQuickDrafts((prev) => ({ ...prev, [section.key]: e.target.value }))
                   }
-                  placeholder={`在「${section.label}」添加顶层主项（回车保存）...`}
+                  placeholder="新建任务..."
                   className="flex-1 bg-transparent text-xs outline-none placeholder:text-slate-400"
                 />
               </form>

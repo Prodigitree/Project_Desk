@@ -38,7 +38,7 @@ export function ReminderToast({ reminders, onAck }: ReminderToastProps) {
               className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
             >
               <Check className="h-3 w-3" />
-              知道了（全端消音）
+              知道了
             </button>
             <button
               onClick={() => onAck(r, "snoozed", 15)}

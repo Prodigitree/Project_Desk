@@ -23,7 +23,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.10.1";
+const CURRENT_VERSION = "0.10.2";
 
 type SettingsTab =
   | "appearance"
@@ -181,9 +181,6 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               设置中心
             </h3>
-            <p className="text-[11px] text-slate-400">
-              个人偏好、别名与连接密钥仅保存在本机浏览器，绝不会提交到公开仓库
-            </p>
           </div>
           <button
             onClick={onClose}
@@ -227,8 +224,8 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                   <div className="grid grid-cols-3 gap-2.5">
                     {(
                       [
-                        ["light", "浅色清爽"],
-                        ["dark", "深色护眼"],
+                        ["light", "浅色"],
+                        ["dark", "深色"],
                         ["system", "跟随系统"],
                       ] as const
                     ).map(([val, label]) => (
@@ -255,9 +252,9 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                   <div className="grid grid-cols-3 gap-2.5">
                     {(
                       [
-                        ["comfortable", "舒适宽松（推荐）"],
-                        ["normal", "标准平衡"],
-                        ["compact", "高密度紧凑"],
+                        ["comfortable", "舒适"],
+                        ["normal", "标准"],
+                        ["compact", "紧凑"],
                       ] as const
                     ).map(([val, label]) => (
                       <button
@@ -286,8 +283,8 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     value={draft.defaultView}
                     onChange={(v) => setDraft({ ...draft, defaultView: v as ViewKey })}
                     options={[
-                      { value: "table", label: "任务表（多层树形多维表）" },
-                      { value: "collab", label: "@多AI 协作讨论室" },
+                      { value: "table", label: "任务表" },
+                      { value: "collab", label: "协作讨论" },
                       { value: "projects", label: "项目与记忆" },
                       { value: "calendar", label: "日历" },
                       { value: "logs", label: "日志" },
@@ -301,7 +298,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
               <>
                 <div>
                   <label className="mb-2 block font-semibold text-slate-800 dark:text-slate-200">
-                    显示时区（修复 UTC 少 8 小时问题）
+                    显示时区
                   </label>
                   <RoundedSelect
                     size="md"
@@ -326,7 +323,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                           : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                       }`}
                     >
-                      周一（推荐，中国习惯）
+                      周一
                     </button>
                     <button
                       type="button"
@@ -348,17 +345,17 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     checked={draft.showHolidays}
                     onChange={(e) => setDraft({ ...draft, showHolidays: e.target.checked })}
                   />
-                  在日历格中显示中国法定节假日、调休与工作日徽章
+                  显示节假日与调休标记
                 </label>
 
                 <div>
                   <label className="mb-1.5 block font-semibold text-slate-800 dark:text-slate-200">
-                    手动覆盖「请假」时的默认备注
+                    请假默认备注
                   </label>
                   <input
                     value={draft.defaultLeaveNote}
                     onChange={(e) => setDraft({ ...draft, defaultLeaveNote: e.target.value })}
-                    placeholder="例如：请假 / 考试请假"
+                    placeholder="请假"
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
@@ -368,8 +365,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
             {tab === "ai" && (
               <>
                 <p className="rounded-xl bg-slate-50 px-3.5 py-2.5 leading-relaxed text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-                  每个身份可配置 <strong>显示名称</strong> 与 <strong>多个别名</strong>（例如{" "}
-                  <code>codex</code> 绑定别名 <code>chatgpt</code> 后，表格与日志会统一显示为同一位）。你也可以在这里把自己（<code>human</code>）的显示名改成本地个人别名，数据仅存浏览器本地，不进 GitHub。
+                  支持为同一身份绑定多个别名，仅保存在本地。
                 </p>
 
                 <div className="space-y-3">
@@ -469,13 +465,13 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                   <input
                     value={newActorId}
                     onChange={(e) => setNewActorId(e.target.value)}
-                    placeholder="标识 ID（如 wanyou）"
+                    placeholder="标识 ID"
                     className="w-36 rounded-xl border border-slate-200 px-3 py-1.5 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
                   />
                   <input
                     value={newActorLabel}
                     onChange={(e) => setNewActorLabel(e.target.value)}
-                    placeholder="显示名称（如 Wanyou）"
+                    placeholder="显示名称"
                     className="flex-1 min-w-[140px] rounded-xl border border-slate-200 px-3 py-1.5 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
                   />
                   <button
@@ -492,10 +488,10 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                 <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/40">
                   <div>
                     <h4 className="font-semibold text-slate-800 dark:text-slate-200">
-                      讨论室在线评审模型（可选，仅存本机）
+                      在线评审模型
                     </h4>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                      填写兼容 OpenAI 格式的接口后，可在「协作讨论」里直接点「AI 先审可行性与增量」；不填也能完全用外部 MCP（Antigravity / Codex / Gemini）协作。密钥仅存当前浏览器，不写入仓库或数据库。
+                      兼容 OpenAI 格式接口，仅存本地浏览器。
                     </p>
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -511,13 +507,13 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] text-slate-500">模型名（Model）</label>
+                      <label className="mb-1 block text-[11px] text-slate-500">模型名</label>
                       <input
                         value={draft.collabLlmModel}
                         onChange={(e) =>
                           setDraft({ ...draft, collabLlmModel: e.target.value })
                         }
-                        placeholder="如 gpt-4.1-mini / deepseek-chat"
+                        placeholder="gpt-4.1-mini"
                         className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
                       />
                     </div>
@@ -578,10 +574,10 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     options={[
                       {
                         value: "active_device",
-                        label: "仅当前活跃设备提醒（推荐，防多端轰炸）",
+                        label: "仅活跃设备",
                       },
-                      { value: "primary_device", label: "仅指定主力设备提醒" },
-                      { value: "all_devices", label: "全部在线设备同时提醒" },
+                      { value: "primary_device", label: "仅主力设备" },
+                      { value: "all_devices", label: "全部设备" },
                     ]}
                   />
                 </div>
@@ -604,7 +600,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                         setDraft({ ...draft, quietHoursEnabled: e.target.checked })
                       }
                     />
-                    启用免打扰时段（仅静默记录，不弹窗）
+                    免打扰时段
                   </label>
                   {draft.quietHoursEnabled && (
                     <div className="mt-3 flex items-center gap-2">
@@ -635,7 +631,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
               <>
                 <div>
                   <label className="mb-1.5 block font-semibold text-slate-800 dark:text-slate-200">
-                    云端 API 地址（留空表示同源 / 本地代理）
+                    云端 API 地址
                   </label>
                   <input
                     value={draft.apiUrl}
@@ -647,7 +643,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
 
                 <div>
                   <label className="mb-1.5 block font-semibold text-slate-800 dark:text-slate-200">
-                    API Token（Bearer 鉴权密钥，支持明码显示与复制）
+                    API Token
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -727,7 +723,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                       {updateInfo.version ? (
                         <span>
                           最新 Release：<strong>v{updateInfo.version}</strong>
-                          {updateInfo.version === CURRENT_VERSION ? "（已是最新）" : ""}
+                          {updateInfo.version === CURRENT_VERSION ? " 已是最新" : ""}
                           {updateInfo.downloadUrl && (
                             <a
                               href={updateInfo.downloadUrl}
@@ -775,7 +771,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     <ol className="mt-2.5 space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
                       <li>1. 飞书开放平台建机器人，填入上方地址</li>
                       <li>2. 订阅 <code>im.message.receive_v1</code></li>
-                      <li>3. 发/转给机器人的消息自动进 <strong>Wanyou</strong> 收集箱</li>
+                      <li>3. 发给机器人的消息自动进入默认收集箱</li>
                     </ol>
                   </div>
 
@@ -783,7 +779,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                   <div className="flex flex-col rounded-2xl border border-slate-200 bg-gradient-to-br from-emerald-50/70 to-white p-4 shadow-sm dark:border-slate-700 dark:from-emerald-950/30 dark:to-slate-900">
                     <div className="flex items-center justify-between gap-2">
                       <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                        微信接口 1 · 官方零封号
+                        企业微信 / 微信客服
                       </span>
                       <button
                         type="button"
@@ -802,7 +798,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     </code>
                     <ol className="mt-2.5 space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
                       <li>1. 企业微信后台开启微信客服并填上方回调</li>
-                      <li>2. 个人微信里以「AI 工具人好友」出现</li>
+                      <li>2. 个人微信扫码即可转发消息</li>
                       <li>3. 自动解密并递归拆解嵌套 <code>merged_msg</code></li>
                     </ol>
                   </div>
@@ -813,7 +809,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
-                        微信接口 2 · 立即可用
+                        微信中转接口
                       </span>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                         微信 Claude Bot / 中转直通接口
@@ -839,11 +835,10 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     </div>
                   </div>
                   <code className="mt-2 block break-all rounded-xl bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-indigo-300">
-                    POST {baseApi}/webhooks/wechat/relay （鉴权：Bearer API_TOKEN）
+                    POST {baseApi}/webhooks/wechat/relay
                   </code>
                   <p className="mt-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                    微信默认自带的 AI 助手（或任意微信 Claude Bot）可直接把消息 / 原生{" "}
-                    <code>&lt;recordinfo&gt;</code> 嵌套 XML 转发到此接口，自动扁平化进收集箱。
+                    支持接收普通消息与 <code>&lt;recordinfo&gt;</code> 嵌套 XML，自动扁平化写入收集箱。
                   </p>
                   {relayMsg && (
                     <p className="mt-2 rounded-lg bg-indigo-100/70 px-2.5 py-1.5 text-[11px] font-medium text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">
@@ -856,7 +851,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/40">
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-slate-800 dark:text-slate-100">
-                      在线远程 MCP（供云端 Agent / 外部 AI 工具直连）
+                      在线远程 MCP
                     </div>
                     <code className="mt-0.5 block truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {baseApi}/mcp
