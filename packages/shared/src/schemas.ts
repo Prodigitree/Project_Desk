@@ -70,6 +70,7 @@ export const LogEntityTypeSchema = z.enum([
   "calendar_override",
   "reminder",
   "memory",
+  "collab",
 ]);
 export type LogEntityType = z.infer<typeof LogEntityTypeSchema>;
 
@@ -417,4 +418,45 @@ export const DeviceHeartbeatInputSchema = z.object({
   platform: z.string().min(1).max(32).default("web"),
   routing_mode: ReminderRoutingModeSchema.optional(),
   is_primary: z.boolean().optional(),
+});
+
+// ===== @Multi-AI Collaborative Discussion Room =====
+
+export const CollabStageSchema = z.enum(["proposal", "review", "action", "note"]);
+export type CollabStage = z.infer<typeof CollabStageSchema>;
+
+export const CollabRecommendationSchema = z.enum(["go", "revise", "defer", "drop"]);
+export type CollabRecommendation = z.infer<typeof CollabRecommendationSchema>;
+
+export const CollabVerdictSchema = z.object({
+  rationality: z.string().default(""),
+  feasibility: z.string().default(""),
+  value_delta: z.string().default(""),
+  recommendation: CollabRecommendationSchema.default("go"),
+  suggested_owners: z.array(z.string()).default([]),
+});
+export type CollabVerdict = z.infer<typeof CollabVerdictSchema>;
+
+export const CollabMessageSchema = z.object({
+  id: z.string(),
+  thread_id: z.string().default("main"),
+  sender: z.string(),
+  mentions: z.array(z.string()).default([]),
+  stage: CollabStageSchema.default("proposal"),
+  content: z.string(),
+  verdict: CollabVerdictSchema.nullable().default(null),
+  linked_task_id: z.string().nullable().default(null),
+  created_at: z.string(),
+});
+export type CollabMessage = z.infer<typeof CollabMessageSchema>;
+
+export const CreateCollabMessageInputSchema = z.object({
+  thread_id: z.string().min(1).max(120).optional().default("main"),
+  sender: z.string().min(1).max(64).default("human"),
+  content: z.string().min(1).max(16000),
+  stage: CollabStageSchema.optional().default("proposal"),
+  mentions: z.array(z.string().min(1).max(64)).max(20).optional(),
+  verdict: CollabVerdictSchema.nullable().optional(),
+  linked_task_id: z.string().min(1).nullable().optional(),
+  ...LogMetaFields,
 });

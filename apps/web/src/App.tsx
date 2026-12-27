@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Table2,
+  MessageSquare,
   FolderKanban,
   CalendarDays,
   ScrollText,
@@ -32,11 +33,13 @@ import type {
   MemoryCategory,
   MemoryScope,
   OverrideDayType,
+  ProjectStatus,
   ReminderAckAction,
   TaskPriority,
   TaskStatus,
 } from "@project-desk/shared";
 import { TaskTableView } from "./components/TaskTableView";
+import { CollabView } from "./components/CollabView";
 import { ProjectsView } from "./components/ProjectsView";
 import { CalendarView } from "./components/CalendarView";
 import { LogsView } from "./components/LogsView";
@@ -233,6 +236,7 @@ export function App() {
 
   const navItems: { key: ViewKey; label: string; icon: typeof Table2 }[] = [
     { key: "table", label: "任务表", icon: Table2 },
+    { key: "collab", label: "协作讨论", icon: MessageSquare },
     { key: "projects", label: "项目与记忆", icon: FolderKanban },
     { key: "calendar", label: "日历", icon: CalendarDays },
     { key: "logs", label: "日志", icon: ScrollText },
@@ -245,6 +249,7 @@ export function App() {
         tasks={snapshot.tasks}
         events={snapshot.calendar.events}
         todayInfo={todayInfo}
+        settings={settings}
         offline={offline}
         loading={loading}
         onRefresh={() => void refresh()}
@@ -273,7 +278,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.9.0</span>
+                <span>v0.10.0</span>
                 {todayInfo && (
                   <span
                     className={`rounded px-1.5 font-medium ${
@@ -372,6 +377,43 @@ export function App() {
           />
         )}
 
+        {view === "collab" && (
+          <CollabView
+            groups={snapshot.groups}
+            projects={snapshot.projects}
+            settings={settings}
+            offline={offline}
+            onFetchMessages={async (params) => {
+              const res = await api.getCollabMessages(params);
+              return res.messages;
+            }}
+            onPostMessage={async (input) => {
+              const res = await api.postCollabMessage(input);
+              return res.message;
+            }}
+            onRunReview={async (input) => {
+              const res = await api.runCollabReview(input);
+              return res.message;
+            }}
+            onDeleteMessage={async (id) => {
+              await api.deleteCollabMessage(id);
+              showToast("已删除协作消息");
+            }}
+            onCreateTaskFromMsg={async (input) => {
+              await api.createTask(input);
+              await refresh();
+              showToast("已转为任务");
+            }}
+            onCreateMemoryFromMsg={async (input) => {
+              await api.createMemory(input);
+              await refresh();
+              showToast("已存入共享记忆");
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onNotify={showToast}
+          />
+        )}
+
         {view === "projects" && (
           <ProjectsView
             groups={snapshot.groups}
@@ -387,6 +429,19 @@ export function App() {
               await api.createProject(input);
               await refresh();
               showToast("已创建项目");
+            }}
+            onUpdateProject={async (
+              id: string,
+              input: {
+                name?: string;
+                status?: ProjectStatus;
+                brief?: string;
+                repo_url?: string | null;
+              }
+            ) => {
+              await api.updateProject(id, input);
+              await refresh();
+              showToast("已更新项目");
             }}
             onAddDecision={async (pid, input) => {
               await api.addDecision(pid, input);
@@ -431,6 +486,7 @@ export function App() {
               title: string;
               event_type: EventType;
               start_at: string;
+              remind_at?: string | null;
               notes: string;
             }) => {
               await api.createEvent(input);
@@ -462,8 +518,10 @@ export function App() {
       {/* Slide-over detail drawer */}
       <TaskDrawer
         task={activeTask}
+        allTasks={snapshot.tasks}
         groups={snapshot.groups}
         projects={snapshot.projects}
+        settings={settings}
         offline={offline}
         onClose={() => setActiveTask(null)}
         onSave={handleUpdateTask}

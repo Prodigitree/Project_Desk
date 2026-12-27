@@ -23,7 +23,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.9.0";
+const CURRENT_VERSION = "0.10.0";
 
 type SettingsTab =
   | "appearance"
@@ -287,6 +287,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     onChange={(v) => setDraft({ ...draft, defaultView: v as ViewKey })}
                     options={[
                       { value: "table", label: "任务表（多层树形多维表）" },
+                      { value: "collab", label: "@多AI 协作讨论室" },
                       { value: "projects", label: "项目与记忆" },
                       { value: "calendar", label: "日历" },
                       { value: "logs", label: "日志" },
@@ -485,6 +486,64 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                     <Plus className="h-3.5 w-3.5" />
                     新增身份
                   </button>
+                </div>
+
+                {/* Optional online LLM reviewer config (localStorage only) */}
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/40">
+                  <div>
+                    <h4 className="font-semibold text-slate-800 dark:text-slate-200">
+                      讨论室在线评审模型（可选，仅存本机）
+                    </h4>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      填写兼容 OpenAI 格式的接口后，可在「协作讨论」里直接点「AI 先审可行性与增量」；不填也能完全用外部 MCP（Antigravity / Codex / Gemini）协作。密钥仅存当前浏览器，不写入仓库或数据库。
+                    </p>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">API Base URL</label>
+                      <input
+                        value={draft.collabLlmEndpoint}
+                        onChange={(e) =>
+                          setDraft({ ...draft, collabLlmEndpoint: e.target.value })
+                        }
+                        placeholder="https://api.openai.com/v1"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">模型名（Model）</label>
+                      <input
+                        value={draft.collabLlmModel}
+                        onChange={(e) =>
+                          setDraft({ ...draft, collabLlmModel: e.target.value })
+                        }
+                        placeholder="如 gpt-4.1-mini / deepseek-chat"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500">API Key</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type={showToken ? "text" : "password"}
+                        value={draft.collabLlmApiKey}
+                        onChange={(e) =>
+                          setDraft({ ...draft, collabLlmApiKey: e.target.value })
+                        }
+                        placeholder="sk-..."
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowToken((v) => !v)}
+                        title={showToken ? "隐藏密钥" : "明码显示"}
+                        className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </>
             )}

@@ -48,6 +48,9 @@ export function loadSettings(): AppSettings {
     quietHoursEnd: "08:00",
     aiActors: DEFAULT_ACTOR_PROFILES.map((p) => p.id),
     actorProfiles: DEFAULT_ACTOR_PROFILES,
+    collabLlmEndpoint: "",
+    collabLlmApiKey: "",
+    collabLlmModel: "",
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);

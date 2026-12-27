@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import type { AppSettings, DayInfo, ScheduleEvent } from "../lib/types";
 import { EVENT_TYPE_LABELS } from "../lib/types";
-import { formatDateTimeInTz, todayYmdInTz } from "../lib/time";
+import { formatDateTimeInTz, todayYmdInTz, dateTimeLocalInTzToIso } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { EventType, OverrideDayType } from "@project-desk/shared";
 
@@ -24,6 +24,7 @@ interface CalendarViewProps {
     title: string;
     event_type: EventType;
     start_at: string;
+    remind_at?: string | null;
     notes: string;
   }) => Promise<void>;
   onDeleteEvent: (id: string) => Promise<void>;
@@ -56,13 +57,14 @@ export function CalendarView({
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [days, setDays] = useState<DayInfo[]>([]);
   const [events, setEvents] = useState<ScheduleEvent[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string>(() => toYmd(new Date()));
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayYmdInTz(settings.timeZone));
 
   const [overrideType, setOverrideType] = useState<OverrideDayType>("leave");
   const [overrideNote, setOverrideNote] = useState(settings.defaultLeaveNote || "请假");
   const [evTitle, setEvTitle] = useState("");
   const [evType, setEvType] = useState<EventType>("meeting");
   const [evTime, setEvTime] = useState("10:00");
+  const [evRemindOffset, setEvRemindOffset] = useState("none");
   const [evNotes, setEvNotes] = useState("");
 
   const todayStr = todayYmdInTz(settings.timeZone);
@@ -354,14 +356,26 @@ export function CalendarView({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!evTitle.trim()) return;
+                const startIso =
+                  dateTimeLocalInTzToIso(`${selectedDate}T${evTime}`, settings.timeZone) ??
+                  `${selectedDate}T${evTime}:00+08:00`;
+                let remindAt: string | null = null;
+                if (evRemindOffset !== "none") {
+                  const mins = Number(evRemindOffset);
+                  if (Number.isFinite(mins)) {
+                    remindAt = new Date(new Date(startIso).getTime() - mins * 60_000).toISOString();
+                  }
+                }
                 await onCreateEvent({
                   title: evTitle.trim(),
                   event_type: evType,
-                  start_at: `${selectedDate}T${evTime}:00+08:00`,
+                  start_at: startIso,
+                  remind_at: remindAt,
                   notes: evNotes.trim(),
                 });
                 setEvTitle("");
                 setEvNotes("");
+                setEvRemindOffset("none");
                 await loadRange();
               }}
               className="flex flex-wrap items-center gap-2 text-xs"
@@ -387,6 +401,17 @@ export function CalendarView({
                 value={evTime}
                 onChange={(e) => setEvTime(e.target.value)}
                 className="rounded-lg border border-slate-200 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-800"
+              />
+              <RoundedSelect
+                value={evRemindOffset}
+                onChange={setEvRemindOffset}
+                options={[
+                  { value: "none", label: "不提醒" },
+                  { value: "0", label: "准时提醒" },
+                  { value: "15", label: "提前 15 分钟" },
+                  { value: "30", label: "提前 30 分钟" },
+                  { value: "60", label: "提前 1 小时" },
+                ]}
               />
               <button
                 type="submit"

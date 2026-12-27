@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  CollabStageSchema,
+  CollabVerdictSchema,
   EventTypeSchema,
   MemoryCategorySchema,
   MemoryScopeSchema,
@@ -33,7 +35,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.9.0",
+  version: "0.10.0",
 });
 
 // 1. Fast Global Snapshot
@@ -78,7 +80,7 @@ server.tool(
     name: z.string().min(1).max(80).describe("项目组名称，中英或拼音均可"),
     description: z.string().max(500).optional(),
     color: z.string().max(32).optional(),
-    actor: z.string().optional().describe("操作者标识，例如 antigravity / gemini / codex / claude"),
+    actor: z.string().optional().describe("操作者标识，例如 antigravity / gemini / codex / deepseek"),
   },
   async (args) => {
     const data = await client.requestJson("/api/v1/groups", {
@@ -182,7 +184,7 @@ server.tool(
     title: z.string().min(1).max(160).describe("短标题，动词开头"),
     status: TaskStatusSchema.optional().default("todo"),
     priority: TaskPrioritySchema.optional().default("p2"),
-    owner_ai: z.string().nullable().optional().describe("主责 AI，例如 antigravity / gemini / codex / claude / human"),
+    owner_ai: z.string().nullable().optional().describe("主责 AI，例如 antigravity / gemini / codex / deepseek / human"),
     next_action: z.string().max(300).optional().describe("一句话下一步动作"),
     blocker: z.string().max(300).optional().describe("一句话当前卡点（如有）"),
     detail_notes: z.string().max(10000).optional().describe("折叠存放的详细背景或分析"),
@@ -326,7 +328,7 @@ server.tool(
 
 server.tool(
   "desk_save_memory",
-  "写入一条跨 AI 共享记忆（偏好、约束、事实、踩坑或上下文），同步给 Antigravity / Gemini / Codex / Claude 等全部 AI。",
+  "写入一条跨 AI 共享记忆（偏好、约束、事实、踩坑或上下文），同步给 Antigravity / Gemini / Codex / DeepSeek 等全部 AI。",
   {
     scope: MemoryScopeSchema.optional().default("global"),
     group_id: z.string().nullable().optional(),
@@ -380,6 +382,46 @@ server.tool(
     const data = await client.requestJson("/api/v1/ingest/chat", {
       method: "POST",
       body: { ...args, actor: args.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+// 9. @Multi-AI Collaborative Discussion Room
+server.tool(
+  "desk_list_collab",
+  "查询 @多AI 协作讨论室消息，支持按 thread_id 或 mention 筛选。",
+  {
+    thread_id: z.string().optional(),
+    mention: z.string().optional(),
+    limit: z.number().int().min(1).max(200).optional().default(50),
+  },
+  async (params) => {
+    const data = await client.requestJson(`/api/v1/collab${buildQuery(params)}`);
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_post_collab",
+  "向 @多AI 协作讨论室发送消息（可带结构化评审 verdict 与关联任务 ID）。",
+  {
+    thread_id: z.string().optional().default("main"),
+    sender: z.string().optional(),
+    content: z.string().min(1),
+    stage: CollabStageSchema.optional().default("proposal"),
+    verdict: CollabVerdictSchema.nullable().optional(),
+    linked_task_id: z.string().nullable().optional(),
+    actor: z.string().optional(),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/collab", {
+      method: "POST",
+      body: {
+        ...args,
+        sender: args.sender ?? args.actor ?? client.defaultActor,
+        actor: args.actor ?? client.defaultActor,
+      },
     });
     return okJson(data);
   }

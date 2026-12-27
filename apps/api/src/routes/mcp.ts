@@ -51,7 +51,7 @@ const MCP_TOOLS = [
         title: { type: "string" },
         status: { type: "string", enum: ["inbox", "todo", "in_progress", "blocked", "review", "done"] },
         priority: { type: "string", enum: ["p0", "p1", "p2", "p3"] },
-        owner_ai: { type: "string", description: "antigravity / gemini / codex / claude / human" },
+        owner_ai: { type: "string", description: "antigravity / gemini / codex / deepseek / human" },
         next_action: { type: "string" },
         blocker: { type: "string" },
         detail_notes: { type: "string" },
@@ -169,6 +169,64 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "desk_list_groups",
+    description: "列出全部项目组。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        include_archived: { type: "boolean", default: false },
+      },
+    },
+  },
+  {
+    name: "desk_create_event",
+    description: "新增确定时间点的日程事件（会议、考试、里程碑等）。",
+    inputSchema: {
+      type: "object",
+      required: ["title", "start_at"],
+      properties: {
+        title: { type: "string" },
+        event_type: { type: "string", enum: ["meeting", "exam", "milestone", "other"], default: "meeting" },
+        start_at: { type: "string" },
+        end_at: { type: "string" },
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        notes: { type: "string" },
+        remind_at: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_list_collab",
+    description: "查询 @多AI 协作讨论室消息，支持按 thread_id 或 mention 筛选。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread_id: { type: "string" },
+        mention: { type: "string" },
+        limit: { type: "number", default: 50 },
+      },
+    },
+  },
+  {
+    name: "desk_post_collab",
+    description: "向 @多AI 协作讨论室发送消息（可带结构化评审 verdict 与关联任务 ID）。",
+    inputSchema: {
+      type: "object",
+      required: ["sender", "content"],
+      properties: {
+        thread_id: { type: "string", default: "main" },
+        sender: { type: "string" },
+        content: { type: "string" },
+        stage: { type: "string", enum: ["proposal", "review", "action", "note"], default: "proposal" },
+        verdict: { type: "object" },
+        linked_task_id: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
 ] as const;
 
 function buildQs(params: Record<string, unknown>, keys: string[]): string {
@@ -196,7 +254,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.5.0",
+      version: "0.10.0",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     })
@@ -220,7 +278,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.5.0" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.10.0" },
         },
       });
     }
@@ -314,6 +372,22 @@ export function createMcpRouter(appRef: {
             );
             break;
           }
+          case "desk_list_groups":
+            res = await callInternal(
+              `/api/v1/groups${buildQs(args, ["include_archived"])}`
+            );
+            break;
+          case "desk_create_event":
+            res = await callInternal("/api/v1/schedule/events", "POST", args);
+            break;
+          case "desk_list_collab":
+            res = await callInternal(
+              `/api/v1/collab${buildQs(args, ["thread_id", "mention", "limit"])}`
+            );
+            break;
+          case "desk_post_collab":
+            res = await callInternal("/api/v1/collab", "POST", args);
+            break;
           default:
             return c.json({
               jsonrpc: "2.0",

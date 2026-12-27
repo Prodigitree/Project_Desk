@@ -1,6 +1,9 @@
 import type {
   AiLog,
   AppSettings,
+  CollabMessage,
+  CollabStage,
+  CollabVerdict,
   DayInfo,
   Memory,
   PendingRemindersResponse,
@@ -263,6 +266,47 @@ export function createApiClient(settings: AppSettings) {
 
     deleteMemory: (id: string) =>
       reqJson(`/api/v1/memories/${encodeURIComponent(id)}?actor=human`, {
+        method: "DELETE",
+      }),
+
+    getCollabMessages: (params: { threadId?: string; mention?: string; limit?: number } = {}) => {
+      const qs = new URLSearchParams();
+      if (params.threadId) qs.set("thread_id", params.threadId);
+      if (params.mention) qs.set("mention", params.mention);
+      if (params.limit) qs.set("limit", String(params.limit));
+      const s = qs.toString();
+      return reqJson<{ messages: CollabMessage[] }>(`/api/v1/collab${s ? `?${s}` : ""}`);
+    },
+
+    postCollabMessage: (input: {
+      thread_id?: string;
+      sender: string;
+      content: string;
+      stage?: CollabStage;
+      verdict?: CollabVerdict | null;
+      linked_task_id?: string | null;
+    }) =>
+      reqJson<{ message: CollabMessage }>("/api/v1/collab", {
+        method: "POST",
+        body: { ...input, actor: input.sender },
+      }),
+
+    runCollabReview: (input: {
+      thread_id?: string;
+      content: string;
+      mentions?: string[];
+      llm_endpoint: string;
+      llm_api_key: string;
+      llm_model: string;
+      system_context?: string;
+    }) =>
+      reqJson<{ message: CollabMessage }>("/api/v1/collab/review", {
+        method: "POST",
+        body: input,
+      }),
+
+    deleteCollabMessage: (id: string) =>
+      reqJson(`/api/v1/collab/${encodeURIComponent(id)}?actor=human`, {
         method: "DELETE",
       }),
 

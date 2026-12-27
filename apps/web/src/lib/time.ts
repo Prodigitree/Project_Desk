@@ -56,3 +56,78 @@ export function todayYmdInTz(timeZone: string): string {
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
+
+export function isoToDateTimeLocalInTz(
+  iso: string | null | undefined,
+  timeZone: string
+): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso.slice(0, 16);
+  }
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const hh = get("hour") === "24" ? "00" : get("hour");
+    return `${get("year")}-${get("month")}-${get("day")}T${hh}:${get("minute")}`;
+  } catch {
+    return iso.slice(0, 16);
+  }
+}
+
+export function dateTimeLocalInTzToIso(
+  localValue: string,
+  timeZone: string
+): string | null {
+  const trimmed = localValue.trim();
+  if (!trimmed) return null;
+  const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!m) {
+    const parsed = new Date(trimmed);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+
+  const targetUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0);
+  try {
+    const approx = new Date(targetUtcMs);
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(approx);
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    const tzHour = get("hour") === 24 ? 0 : get("hour");
+    const tzAsUtcMs = Date.UTC(
+      get("year"),
+      get("month") - 1,
+      get("day"),
+      tzHour,
+      get("minute"),
+      get("second")
+    );
+    const offsetMs = tzAsUtcMs - approx.getTime();
+    return new Date(targetUtcMs - offsetMs).toISOString();
+  } catch {
+    const fallback = new Date(trimmed);
+    return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
+  }
+}

@@ -1,5 +1,8 @@
 import type {
   AiLog,
+  CollabMessage,
+  CollabStage,
+  CollabVerdict,
   DayInfo,
   Memory,
   Project,
@@ -56,7 +59,7 @@ export interface PendingRemindersResponse {
   reminders: PendingReminder[];
 }
 
-export type ViewKey = "table" | "projects" | "calendar" | "logs";
+export type ViewKey = "table" | "collab" | "projects" | "calendar" | "logs";
 
 export interface ActorProfile {
   id: string;
@@ -90,6 +93,10 @@ export interface AppSettings {
   // AI 协作身份（含别名映射，仅存本地浏览器）
   aiActors: string[];
   actorProfiles: ActorProfile[];
+  // 讨论室在线评审模型（可选，仅存本机浏览器）
+  collabLlmEndpoint: string;
+  collabLlmApiKey: string;
+  collabLlmModel: string;
   // 提醒与设备
   deviceId: string;
   deviceName: string;
@@ -183,4 +190,15 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   other: "日程",
 };
 
-export type { AiLog, ReadableLog, DayInfo, Memory, ProjectGroup, Task, ScheduleEvent };
+export type {
+  AiLog,
+  CollabMessage,
+  CollabStage,
+  CollabVerdict,
+  ReadableLog,
+  DayInfo,
+  Memory,
+  ProjectGroup,
+  Task,
+  ScheduleEvent,
+};

@@ -1,4 +1,4 @@
-import type { LogEntityType, Memory, Subtask, Task } from "@project-desk/shared";
+import type { CollabMessage, CollabVerdict, LogEntityType, Memory, Subtask, Task } from "@project-desk/shared";
 
 export interface Env {
   DB: D1Database;
@@ -187,6 +187,54 @@ export function mapMemoryRow(row: Record<string, unknown>): Memory {
     source_actor: String(row.source_actor ?? "antigravity"),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
+  };
+}
+
+export function mapCollabRow(row: Record<string, unknown>): CollabMessage {
+  let mentions: string[] = [];
+  if (typeof row.mentions_json === "string" && row.mentions_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.mentions_json);
+      if (Array.isArray(parsed)) mentions = parsed.map(String);
+    } catch {
+      mentions = [];
+    }
+  }
+  let verdict: CollabVerdict | null = null;
+  if (typeof row.verdict_json === "string" && row.verdict_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.verdict_json) as Partial<CollabVerdict>;
+      if (parsed && typeof parsed === "object") {
+        verdict = {
+          rationality: String(parsed.rationality ?? ""),
+          feasibility: String(parsed.feasibility ?? ""),
+          value_delta: String(parsed.value_delta ?? ""),
+          recommendation:
+            parsed.recommendation === "go" ||
+            parsed.recommendation === "revise" ||
+            parsed.recommendation === "defer" ||
+            parsed.recommendation === "drop"
+              ? parsed.recommendation
+              : "go",
+          suggested_owners: Array.isArray(parsed.suggested_owners)
+            ? parsed.suggested_owners.map(String)
+            : [],
+        };
+      }
+    } catch {
+      verdict = null;
+    }
+  }
+  return {
+    id: String(row.id),
+    thread_id: String(row.thread_id ?? "main"),
+    sender: String(row.sender ?? "human"),
+    mentions,
+    stage: (row.stage ?? "proposal") as CollabMessage["stage"],
+    content: String(row.content ?? ""),
+    verdict,
+    linked_task_id: row.linked_task_id ? String(row.linked_task_id) : null,
+    created_at: String(row.created_at),
   };
 }
 

@@ -63,6 +63,7 @@ describe("Project Desk API integration", () => {
     resolve(import.meta.dirname, "../migrations/0002_memories.sql"),
     resolve(import.meta.dirname, "../migrations/0003_webhook_state.sql"),
     resolve(import.meta.dirname, "../migrations/0004_task_hierarchy.sql"),
+    resolve(import.meta.dirname, "../migrations/0005_collab.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -369,7 +370,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.9.0");
+    assert.equal(dump.version, "0.10.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -639,5 +640,72 @@ describe("Project Desk API integration", () => {
 
     const md = await (await app.request("/api/v1/snapshot?format=markdown", {}, env)).text();
     assert.match(md, /- \[todo\] A\. 采购与资金\n  - \[todo\] A1\. 资金盘面\n    - \[todo\] 算清当前余额/);
+  });
+
+  it("supports collab messages with @mentions, export, and aligned MCP tools", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const postRes = await app.request(
+      "/api/v1/collab",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          thread_id: "main",
+          sender: "human",
+          stage: "proposal",
+          content: "@antigravity @codex 先评估这个功能是否值得做",
+        }),
+      },
+      env
+    );
+    assert.equal(postRes.status, 201);
+    const { message } = (await postRes.json()) as any;
+    assert.deepEqual(message.mentions, ["antigravity", "codex"]);
+
+    const listRes = await app.request("/api/v1/collab?mention=codex", {}, env);
+    assert.equal(listRes.status, 200);
+    const listData = (await listRes.json()) as any;
+    assert.equal(listData.messages.length, 1);
+    assert.equal(listData.messages[0].id, message.id);
+
+    const exportRes = await app.request("/api/v1/export", {}, env);
+    assert.equal(exportRes.status, 200);
+    const exported = (await exportRes.json()) as any;
+    assert.equal(exported.version, "0.10.0");
+    assert.ok(Array.isArray(exported.memories));
+    assert.equal(exported.collab_messages.length, 1);
+
+    const mcpRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      },
+      env
+    );
+    assert.equal(mcpRes.status, 200);
+    const mcpData = (await mcpRes.json()) as any;
+    const toolNames = (mcpData.result.tools as Array<{ name: string }>).map((t) => t.name);
+    for (const expected of [
+      "desk_list_groups",
+      "desk_create_event",
+      "desk_list_collab",
+      "desk_post_collab",
+    ]) {
+      assert.ok(toolNames.includes(expected), `Missing MCP tool: ${expected}`);
+    }
+
+    const delRes = await app.request(`/api/v1/collab/${message.id}?actor=human`, { method: "DELETE" }, env);
+    assert.equal(delRes.status, 200);
+
+    const logsRes = await app.request(`/api/v1/logs/readable?entity_id=${message.id}`, {}, env);
+    const logsData = (await logsRes.json()) as any;
+    assert.equal(logsData.logs.length, 2);
   });
 });

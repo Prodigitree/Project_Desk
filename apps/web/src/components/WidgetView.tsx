@@ -7,14 +7,16 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import type { DayInfo, ProjectGroup, ScheduleEvent, Task } from "../lib/types";
-import { EVENT_TYPE_LABELS } from "../lib/types";
+import type { AppSettings, DayInfo, ProjectGroup, ScheduleEvent, Task } from "../lib/types";
+import { EVENT_TYPE_LABELS, resolveActorLabel } from "../lib/types";
+import { formatDateTimeInTz } from "../lib/time";
 
 interface WidgetViewProps {
   groups: ProjectGroup[];
   tasks: Task[];
   events: ScheduleEvent[];
   todayInfo?: DayInfo;
+  settings: AppSettings;
   offline: boolean;
   loading: boolean;
   onRefresh: () => void;
@@ -37,6 +39,7 @@ export function WidgetView({
   tasks,
   events,
   todayInfo,
+  settings,
   offline,
   loading,
   onRefresh,
@@ -49,6 +52,7 @@ export function WidgetView({
   const [submitting, setSubmitting] = useState(false);
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+  const taskMap = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   const activeTasks = useMemo(() => {
     return tasks
@@ -154,7 +158,7 @@ export function WidgetView({
             <div key={ev.id} className="flex items-center gap-1.5 text-[11px]">
               <CalendarDays className="h-3 w-3 shrink-0 text-sky-500" />
               <span className="font-medium text-slate-500">
-                {ev.start_at.replace("T", " ").slice(5, 16)}
+                {formatDateTimeInTz(ev.start_at, settings.timeZone, "short")}
               </span>
               <span className="rounded bg-slate-200/70 px-1 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {EVENT_TYPE_LABELS[ev.event_type] ?? ev.event_type}
@@ -171,6 +175,7 @@ export function WidgetView({
       <div className="scrollbar-thin flex-1 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
         {activeTasks.map((t) => {
           const group = groupMap.get(t.group_id);
+          const parent = t.parent_id ? taskMap.get(t.parent_id) : undefined;
           return (
             <div
               key={t.id}
@@ -200,15 +205,20 @@ export function WidgetView({
                     {t.next_action}
                   </div>
                 ) : null}
-                <div className="mt-1 flex items-center gap-1">
+                <div className="mt-1 flex flex-wrap items-center gap-1">
                   {group && (
                     <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                       {group.name}
                     </span>
                   )}
+                  {parent && (
+                    <span className="max-w-[110px] truncate rounded bg-sky-50 px-1.5 py-0.2 text-[10px] text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                      ↳ {parent.title}
+                    </span>
+                  )}
                   {t.owner_ai && (
                     <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                      @{t.owner_ai}
+                      @{resolveActorLabel(t.owner_ai, settings.actorProfiles)}
                     </span>
                   )}
                 </div>

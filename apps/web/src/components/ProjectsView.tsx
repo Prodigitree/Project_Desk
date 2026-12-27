@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Brain, Check, Copy, FolderPlus, Plus, Trash2, GitBranch } from "lucide-react";
+import { Brain, Check, Copy, FolderPlus, Pencil, Plus, Trash2, GitBranch } from "lucide-react";
 import type { Memory, ProjectGroup, ProjectWithDecisions } from "../lib/types";
-import type { MemoryCategory, MemoryScope } from "@project-desk/shared";
+import type { MemoryCategory, MemoryScope, ProjectStatus } from "@project-desk/shared";
+import { RoundedSelect } from "./RoundedSelect";
 
 interface ProjectsViewProps {
   groups: ProjectGroup[];
@@ -15,6 +16,15 @@ interface ProjectsViewProps {
     brief: string;
     repo_url: string | null;
   }) => Promise<void>;
+  onUpdateProject: (
+    id: string,
+    input: {
+      name?: string;
+      status?: ProjectStatus;
+      brief?: string;
+      repo_url?: string | null;
+    }
+  ) => Promise<void>;
   onAddDecision: (
     projectId: string,
     input: { title: string; decision: string; rationale: string }
@@ -38,6 +48,7 @@ export function ProjectsView({
   offline,
   onCreateGroup,
   onCreateProject,
+  onUpdateProject,
   onAddDecision,
   onCreateMemory,
   onDeleteMemory,
@@ -56,6 +67,12 @@ export function ProjectsView({
   const [projName, setProjName] = useState("");
   const [projBrief, setProjBrief] = useState("");
   const [projRepo, setProjRepo] = useState("");
+
+  const [editingProjId, setEditingProjId] = useState<string | null>(null);
+  const [editProjName, setEditProjName] = useState("");
+  const [editProjStatus, setEditProjStatus] = useState<ProjectStatus>("active");
+  const [editProjBrief, setEditProjBrief] = useState("");
+  const [editProjRepo, setEditProjRepo] = useState("");
 
   const [decisionProjId, setDecisionProjId] = useState<string | null>(null);
   const [decTitle, setDecTitle] = useState("");
@@ -291,23 +308,108 @@ export function ProjectsView({
                         </a>
                       )}
                     </div>
-                    <button
-                      onClick={() => handleCopy(`p:${p.id}`, p.id)}
-                      className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
-                    >
-                      {copiedId === `p:${p.id}` ? (
-                        <Check className="h-3 w-3 text-emerald-500" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
+                    <div className="flex items-center gap-1.5">
+                      {!offline && (
+                        <button
+                          onClick={() => {
+                            if (editingProjId === p.id) {
+                              setEditingProjId(null);
+                            } else {
+                              setEditingProjId(p.id);
+                              setEditProjName(p.name);
+                              setEditProjStatus(p.status);
+                              setEditProjBrief(p.brief);
+                              setEditProjRepo(p.repo_url ?? "");
+                            }
+                          }}
+                          title="编辑项目简报 / 状态"
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
                       )}
-                      {copiedId === `p:${p.id}` ? "已复制" : "AI 快照"}
-                    </button>
+                      <button
+                        onClick={() => handleCopy(`p:${p.id}`, p.id)}
+                        className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {copiedId === `p:${p.id}` ? (
+                          <Check className="h-3 w-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedId === `p:${p.id}` ? "已复制" : "AI 快照"}
+                      </button>
+                    </div>
                   </div>
 
-                  {p.brief && (
-                    <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      {p.brief}
-                    </p>
+                  {editingProjId === p.id ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!editProjName.trim()) return;
+                        await onUpdateProject(p.id, {
+                          name: editProjName.trim(),
+                          status: editProjStatus,
+                          brief: editProjBrief.trim(),
+                          repo_url: editProjRepo.trim() || null,
+                        });
+                        setEditingProjId(null);
+                      }}
+                      className="mt-2.5 space-y-2 rounded-lg bg-slate-50 p-2.5 text-xs dark:bg-slate-800/60"
+                    >
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          value={editProjName}
+                          onChange={(e) => setEditProjName(e.target.value)}
+                          placeholder="项目名称"
+                          className="flex-1 min-w-[140px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <RoundedSelect
+                          value={editProjStatus}
+                          onChange={(v) => setEditProjStatus(v as ProjectStatus)}
+                          options={[
+                            { value: "active", label: "进行中" },
+                            { value: "paused", label: "暂停" },
+                            { value: "completed", label: "已完成" },
+                            { value: "archived", label: "已归档" },
+                          ]}
+                        />
+                      </div>
+                      <input
+                        value={editProjRepo}
+                        onChange={(e) => setEditProjRepo(e.target.value)}
+                        placeholder="仓库 URL（可选）"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <textarea
+                        value={editProjBrief}
+                        onChange={(e) => setEditProjBrief(e.target.value)}
+                        rows={2}
+                        placeholder="项目简报..."
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingProjId(null)}
+                          className="text-[11px] text-slate-500"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-sky-500 dark:text-slate-950"
+                        >
+                          保存项目
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    p.brief && (
+                      <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {p.brief}
+                      </p>
+                    )
                   )}
 
                   <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
@@ -456,17 +558,17 @@ export function ProjectsView({
                 placeholder="记忆标题（例如：操作者身份区分）"
                 className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
               />
-              <select
+              <RoundedSelect
                 value={memCategory}
-                onChange={(e) => setMemCategory(e.target.value as MemoryCategory)}
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="preference">偏好</option>
-                <option value="constraint">约束</option>
-                <option value="fact">事实</option>
-                <option value="pitfall">踩坑</option>
-                <option value="context">上下文</option>
-              </select>
+                onChange={(v) => setMemCategory(v as MemoryCategory)}
+                options={[
+                  { value: "preference", label: "偏好" },
+                  { value: "constraint", label: "约束" },
+                  { value: "fact", label: "事实" },
+                  { value: "pitfall", label: "踩坑" },
+                  { value: "context", label: "上下文" },
+                ]}
+              />
             </div>
             <textarea
               value={memContent}

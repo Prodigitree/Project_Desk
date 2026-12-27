@@ -1,7 +1,16 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { parseMergedChat } from "@project-desk/shared";
-import { type Env, mapGroupRow, mapTaskRow, newId, nowIso, writeDualLog } from "../db.ts";
+import {
+  type Env,
+  mapCollabRow,
+  mapGroupRow,
+  mapMemoryRow,
+  mapTaskRow,
+  newId,
+  nowIso,
+  writeDualLog,
+} from "../db.ts";
 
 const ChatNodeSchema: z.ZodType<any> = z.lazy(() =>
   z.object({
@@ -108,6 +117,8 @@ exportRouter.get("/", async (c) => {
     projectsRes,
     decisionsRes,
     tasksRes,
+    memoriesRes,
+    collabRes,
     eventsRes,
     overridesRes,
     readableLogsRes,
@@ -117,6 +128,8 @@ exportRouter.get("/", async (c) => {
     c.env.DB.prepare(`SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM project_decisions ORDER BY created_at DESC`).all(),
     c.env.DB.prepare(`SELECT * FROM tasks ORDER BY sort_order ASC, created_at ASC`).all(),
+    c.env.DB.prepare(`SELECT * FROM memories ORDER BY updated_at DESC`).all(),
+    c.env.DB.prepare(`SELECT * FROM collab_messages ORDER BY created_at DESC LIMIT 500`).all(),
     c.env.DB.prepare(`SELECT * FROM schedule_events ORDER BY start_at ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM calendar_overrides ORDER BY date ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM readable_logs ORDER BY created_at DESC LIMIT 500`).all(),
@@ -124,12 +137,14 @@ exportRouter.get("/", async (c) => {
   ]);
 
   const payload = {
-    version: "0.9.0",
+    version: "0.10.0",
     exported_at: nowIso(),
     groups: (groupsRes.results ?? []).map((r) => mapGroupRow(r as Record<string, unknown>)),
     projects: projectsRes.results ?? [],
     decisions: decisionsRes.results ?? [],
     tasks: (tasksRes.results ?? []).map((r) => mapTaskRow(r as Record<string, unknown>)),
+    memories: (memoriesRes.results ?? []).map((r) => mapMemoryRow(r as Record<string, unknown>)),
+    collab_messages: (collabRes.results ?? []).map((r) => mapCollabRow(r as Record<string, unknown>)),
     schedule_events: eventsRes.results ?? [],
     calendar_overrides: overridesRes.results ?? [],
     readable_logs: readableLogsRes.results ?? [],

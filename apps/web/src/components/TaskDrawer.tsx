@@ -1,6 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X, Trash2, Plus, ChevronDown, ChevronRight } from "lucide-react";
-import type { AiLog, ProjectGroup, ReadableLog, Task } from "../lib/types";
+import type { AiLog, AppSettings, ProjectGroup, ReadableLog, Task } from "../lib/types";
+import { resolveActorLabel } from "../lib/types";
+import {
+  dateTimeLocalInTzToIso,
+  formatDateTimeInTz,
+  isoToDateTimeLocalInTz,
+} from "../lib/time";
+import { RoundedSelect } from "./RoundedSelect";
 import type {
   Project,
   RecurrenceRule,
@@ -11,8 +18,10 @@ import type {
 
 interface TaskDrawerProps {
   task: Task | null;
+  allTasks: Task[];
   groups: ProjectGroup[];
   projects: Project[];
+  settings: AppSettings;
   offline: boolean;
   onClose: () => void;
   onSave: (id: string, updates: Partial<Task>) => Promise<void>;
@@ -22,8 +31,10 @@ interface TaskDrawerProps {
 
 export function TaskDrawer({
   task,
+  allTasks,
   groups,
   projects,
+  settings,
   offline,
   onClose,
   onSave,
@@ -33,6 +44,7 @@ export function TaskDrawer({
   const [title, setTitle] = useState("");
   const [groupId, setGroupId] = useState("");
   const [projectId, setProjectId] = useState("");
+  const [parentId, setParentId] = useState("");
   const [status, setStatus] = useState<TaskStatus>("todo");
   const [priority, setPriority] = useState<TaskPriority>("p2");
   const [ownerAi, setOwnerAi] = useState("");
@@ -46,6 +58,7 @@ export function TaskDrawer({
   const [newSubtask, setNewSubtask] = useState("");
   const [showNotes, setShowNotes] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
+  const [logTab, setLogTab] = useState<"readable" | "ai">("readable");
   const [logs, setLogs] = useState<{ readable: ReadableLog[]; ai: AiLog[] }>({
     readable: [],
     ai: [],
@@ -57,20 +70,62 @@ export function TaskDrawer({
     setTitle(task.title);
     setGroupId(task.group_id);
     setProjectId(task.project_id ?? "");
+    setParentId(task.parent_id ?? "");
     setStatus(task.status);
     setPriority(task.priority);
     setOwnerAi(task.owner_ai ?? "");
     setNextAction(task.next_action);
     setBlocker(task.blocker);
-    setDueAt(task.due_at ? task.due_at.slice(0, 16) : "");
-    setRemindAt(task.remind_at ? task.remind_at.slice(0, 16) : "");
+    setDueAt(isoToDateTimeLocalInTz(task.due_at, settings.timeZone));
+    setRemindAt(isoToDateTimeLocalInTz(task.remind_at, settings.timeZone));
     setRecurrence(task.recurrence_rule ?? "");
     setDetailNotes(task.detail_notes);
     setSubtasks(task.subtasks ?? []);
     setShowNotes(Boolean(task.detail_notes));
     setShowLogs(false);
+    setLogTab("readable");
     setLogs({ readable: [], ai: [] });
-  }, [task]);
+  }, [task, settings.timeZone]);
+
+  // Exclude self and all descendants from parent_id options to prevent cycles
+  const parentOptions = useMemo(() => {
+    if (!task) return [{ value: "", label: "无（顶层主框架）" }];
+    const forbidden = new Set<string>([task.id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const t of allTasks) {
+        if (t.parent_id && forbidden.has(t.parent_id) && !forbidden.has(t.id)) {
+          forbidden.add(t.id);
+          changed = true;
+        }
+      }
+    }
+    const candidates = allTasks.filter(
+      (t) =>
+        !forbidden.has(t.id) &&
+        t.group_id === groupId &&
+        (!projectId || t.project_id === projectId)
+    );
+    return [
+      { value: "", label: "无（顶层主框架）" },
+      ...candidates.map((t) => ({ value: t.id, label: t.title })),
+    ];
+  }, [allTasks, task, groupId, projectId]);
+
+  const ownerOptions = useMemo(() => {
+    const base = [
+      { value: "", label: "未分配" },
+      ...settings.actorProfiles.map((p) => ({ value: p.id, label: p.label })),
+    ];
+    if (
+      ownerAi &&
+      !base.some((o) => o.value.toLowerCase() === ownerAi.trim().toLowerCase())
+    ) {
+      base.push({ value: ownerAi, label: resolveActorLabel(ownerAi, settings.actorProfiles) });
+    }
+    return base;
+  }, [settings.actorProfiles, ownerAi]);
 
   if (!task) return null;
 
@@ -84,13 +139,14 @@ export function TaskDrawer({
         title: title.trim(),
         group_id: groupId,
         project_id: projectId || null,
+        parent_id: parentId || null,
         status,
         priority,
         owner_ai: ownerAi.trim() || null,
         next_action: nextAction.trim(),
         blocker: blocker.trim(),
-        due_at: dueAt ? new Date(dueAt).toISOString() : null,
-        remind_at: remindAt ? new Date(remindAt).toISOString() : null,
+        due_at: dueAt ? dateTimeLocalInTzToIso(dueAt, settings.timeZone) : null,
+        remind_at: remindAt ? dateTimeLocalInTzToIso(remindAt, settings.timeZone) : null,
         recurrence_rule: recurrence ? (recurrence as RecurrenceRule) : null,
         detail_notes: detailNotes,
         subtasks,
@@ -156,111 +212,124 @@ export function TaskDrawer({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs text-slate-500">状态</label>
-              <select
+              <RoundedSelect
+                className="w-full"
+                size="md"
                 value={status}
-                disabled={offline}
-                onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="inbox">收集箱</option>
-                <option value="todo">待办</option>
-                <option value="in_progress">进行中</option>
-                <option value="blocked">已阻塞</option>
-                <option value="review">待验收</option>
-                <option value="done">已完成</option>
-              </select>
+                onChange={(v) => setStatus(v as TaskStatus)}
+                options={[
+                  { value: "inbox", label: "收集箱" },
+                  { value: "todo", label: "待办" },
+                  { value: "in_progress", label: "进行中" },
+                  { value: "blocked", label: "已阻塞" },
+                  { value: "review", label: "待验收" },
+                  { value: "done", label: "已完成" },
+                ]}
+              />
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">优先级</label>
-              <select
+              <RoundedSelect
+                className="w-full"
+                size="md"
                 value={priority}
-                disabled={offline}
-                onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="p0">P0 紧急</option>
-                <option value="p1">P1 高</option>
-                <option value="p2">P2 中</option>
-                <option value="p3">P3 低</option>
-              </select>
+                onChange={(v) => setPriority(v as TaskPriority)}
+                options={[
+                  { value: "p0", label: "P0 紧急" },
+                  { value: "p1", label: "P1 高" },
+                  { value: "p2", label: "P2 中" },
+                  { value: "p3", label: "P3 低" },
+                ]}
+              />
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">项目组</label>
-              <select
+              <RoundedSelect
+                className="w-full"
+                size="md"
                 value={groupId}
-                disabled={offline}
-                onChange={(e) => {
-                  setGroupId(e.target.value);
+                onChange={(v) => {
+                  setGroupId(v);
                   setProjectId("");
+                  setParentId("");
                 }}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
-              >
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
+                options={groups.map((g) => ({ value: g.id, label: g.name }))}
+              />
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">关联项目</label>
-              <select
+              <RoundedSelect
+                className="w-full"
+                size="md"
                 value={projectId}
-                disabled={offline}
-                onChange={(e) => setProjectId(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="">不关联</option>
-                {groupProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => {
+                  setProjectId(v);
+                  setParentId("");
+                }}
+                options={[
+                  { value: "", label: "不关联" },
+                  ...groupProjects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="mb-1 block text-xs text-slate-500">父级任务（层级归属）</label>
+              <RoundedSelect
+                className="w-full"
+                size="md"
+                value={parentId}
+                onChange={setParentId}
+                options={parentOptions}
+              />
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">主责 AI</label>
-              <input
+              <RoundedSelect
+                className="w-full"
+                size="md"
                 value={ownerAi}
-                disabled={offline}
-                onChange={(e) => setOwnerAi(e.target.value)}
-                placeholder="antigravity / gemini / codex / claude / human"
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
+                onChange={setOwnerAi}
+                options={ownerOptions}
               />
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">重复规则</label>
-              <select
+              <RoundedSelect
+                className="w-full"
+                size="md"
                 value={recurrence}
-                disabled={offline}
-                onChange={(e) => setRecurrence(e.target.value as RecurrenceRule | "")}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="">不重复</option>
-                <option value="daily">每日</option>
-                <option value="workdays">仅工作日</option>
-                <option value="weekly">每周</option>
-                <option value="monthly">每月</option>
-              </select>
+                onChange={(v) => setRecurrence(v as RecurrenceRule | "")}
+                options={[
+                  { value: "", label: "不重复" },
+                  { value: "daily", label: "每日" },
+                  { value: "workdays", label: "仅工作日" },
+                  { value: "weekly", label: "每周" },
+                  { value: "monthly", label: "每月" },
+                ]}
+              />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-500">截止时间</label>
+              <label className="mb-1 block text-xs text-slate-500">
+                截止时间（{settings.timeZone}）
+              </label>
               <input
                 type="datetime-local"
                 value={dueAt}
                 disabled={offline}
                 onChange={(e) => setDueAt(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-2 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-500">提醒时间</label>
+              <label className="mb-1 block text-xs text-slate-500">
+                提醒时间（{settings.timeZone}）
+              </label>
               <input
                 type="datetime-local"
                 value={remindAt}
                 disabled={offline}
                 onChange={(e) => setRemindAt(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-2 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
           </div>
@@ -383,16 +452,72 @@ export function TaskDrawer({
             </button>
             {showLogs && (
               <div className="space-y-2 border-t border-slate-200 p-3 text-xs dark:border-slate-800">
-                {logs.readable.map((l) => (
-                  <div key={l.id} className="text-slate-600 dark:text-slate-300">
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {l.created_at.replace("T", " ").slice(5, 16)}
-                    </span>{" "}
-                    · <span className="font-medium">{l.actor}</span> · {l.summary}
-                  </div>
-                ))}
-                {logs.readable.length === 0 && (
-                  <div className="text-slate-400">暂无记录</div>
+                <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setLogTab("readable")}
+                    className={`flex-1 rounded-md py-1 font-medium transition ${
+                      logTab === "readable"
+                        ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    可读日志 ({logs.readable.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogTab("ai")}
+                    className={`flex-1 rounded-md py-1 font-medium transition ${
+                      logTab === "ai"
+                        ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    原始 AI JSON ({logs.ai.length})
+                  </button>
+                </div>
+
+                {logTab === "readable" ? (
+                  <>
+                    {logs.readable.map((l) => (
+                      <div key={l.id} className="text-slate-600 dark:text-slate-300">
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {formatDateTimeInTz(l.created_at, settings.timeZone, "short")}
+                        </span>{" "}
+                        · <span className="font-medium">{resolveActorLabel(l.actor, settings.actorProfiles)}</span> · {l.summary}
+                      </div>
+                    ))}
+                    {logs.readable.length === 0 && (
+                      <div className="text-slate-400">暂无记录</div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {logs.ai.map((l) => (
+                      <div
+                        key={l.id}
+                        className="rounded-lg bg-slate-950 p-2 font-mono text-[10px] text-slate-200"
+                      >
+                        <div className="mb-1 text-slate-400">
+                          {formatDateTimeInTz(l.created_at, settings.timeZone, "short")} · {l.action} ·{" "}
+                          {resolveActorLabel(l.actor, settings.actorProfiles)}
+                        </div>
+                        <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all">
+                          {JSON.stringify(
+                            {
+                              before: l.before_json ? JSON.parse(l.before_json) : null,
+                              after: l.after_json ? JSON.parse(l.after_json) : null,
+                            },
+                            null,
+                            2
+                          )}
+                        </pre>
+                      </div>
+                    ))}
+                    {logs.ai.length === 0 && (
+                      <div className="text-slate-400">暂无原始 AI 日志</div>
+                    )}
+                  </>
                 )}
               </div>
             )}

@@ -1,0 +1,302 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import {
+  type CollabVerdict,
+  CreateCollabMessageInputSchema,
+} from "@project-desk/shared";
+import {
+  type Env,
+  mapCollabRow,
+  newId,
+  nowIso,
+  writeDualLog,
+} from "../db.ts";
+
+export const collabRouter = new Hono<{ Bindings: Env }>();
+
+function extractMentions(content: string, explicit?: string[]): string[] {
+  const set = new Set<string>();
+  if (Array.isArray(explicit)) {
+    for (const m of explicit) {
+      const clean = m.trim().replace(/^@+/, "").toLowerCase();
+      if (clean) set.add(clean);
+    }
+  }
+  const re = /@([a-zA-Z0-9_-]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(content)) !== null) {
+    const clean = match[1].toLowerCase();
+    if (clean) set.add(clean);
+  }
+  return Array.from(set);
+}
+
+collabRouter.get("/", async (c) => {
+  const threadId = c.req.query("thread_id")?.trim() || undefined;
+  const mention = c.req.query("mention")?.trim().replace(/^@+/, "").toLowerCase() || undefined;
+  const rawLimit = Number(c.req.query("limit") ?? "50");
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50;
+
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (threadId) {
+    clauses.push(`thread_id = ?`);
+    params.push(threadId);
+  }
+
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+  const sql = `SELECT * FROM (
+    SELECT * FROM collab_messages ${whereSql} ORDER BY created_at DESC LIMIT ?
+  ) sub ORDER BY created_at ASC`;
+
+  const res = await c.env.DB.prepare(sql)
+    .bind(...params, limit)
+    .all();
+
+  let messages = (res.results ?? []).map((r) => mapCollabRow(r as Record<string, unknown>));
+  if (mention) {
+    messages = messages.filter((m) =>
+      m.mentions.some((x) => x.toLowerCase() === mention)
+    );
+  }
+
+  return c.json({ messages });
+});
+
+collabRouter.post("/", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = CreateCollabMessageInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid input", details: parsed.error.flatten() }, 400);
+  }
+  const input = parsed.data;
+  const id = newId();
+  const now = nowIso();
+  const mentions = extractMentions(input.content, input.mentions);
+  const actor = input.actor ?? input.sender;
+
+  await c.env.DB.prepare(
+    `INSERT INTO collab_messages (
+       id, thread_id, sender, mentions_json, stage, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      input.thread_id,
+      input.sender,
+      JSON.stringify(mentions),
+      input.stage,
+      input.content,
+      input.verdict ? JSON.stringify(input.verdict) : null,
+      input.linked_task_id ?? null,
+      now
+    )
+    .run();
+
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  const message = mapCollabRow(row as Record<string, unknown>);
+
+  await writeDualLog(c.env.DB, {
+    entityType: "collab",
+    entityId: id,
+    actor,
+    action: "collab.post",
+    summary: `协作讨论 [${input.thread_id}] ${input.sender}：${input.content.slice(0, 60)}`,
+    before: null,
+    after: message,
+    context: input.context ?? null,
+  });
+
+  return c.json({ message }, 201);
+});
+
+const ReviewRequestSchema = z.object({
+  thread_id: z.string().min(1).max(120).optional().default("main"),
+  content: z.string().min(1).max(16000),
+  mentions: z.array(z.string().min(1).max(64)).max(20).optional(),
+  llm_endpoint: z.string().url(),
+  llm_api_key: z.string().min(1),
+  llm_model: z.string().min(1).max(120),
+  system_context: z.string().max(4000).optional(),
+  actor: z.string().min(1).max(64).optional(),
+});
+
+function resolveChatCompletionsUrl(endpoint: string): string {
+  const clean = endpoint.trim().replace(/\/+$/, "");
+  if (clean.endsWith("/chat/completions")) return clean;
+  return `${clean}/chat/completions`;
+}
+
+function parseReviewJson(raw: string): { verdict: CollabVerdict; reply: string } {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+  try {
+    const obj = JSON.parse(candidate) as Record<string, unknown>;
+    const recRaw = String(obj.recommendation ?? "go").toLowerCase();
+    const recommendation: CollabVerdict["recommendation"] =
+      recRaw === "go" || recRaw === "revise" || recRaw === "defer" || recRaw === "drop"
+        ? recRaw
+        : "revise";
+    const verdict: CollabVerdict = {
+      rationality: String(obj.rationality ?? ""),
+      feasibility: String(obj.feasibility ?? ""),
+      value_delta: String(obj.value_delta ?? ""),
+      recommendation,
+      suggested_owners: Array.isArray(obj.suggested_owners)
+        ? obj.suggested_owners.map(String)
+        : [],
+    };
+    const reply = String(obj.reply ?? obj.summary ?? trimmed).trim();
+    return { verdict, reply };
+  } catch {
+    return {
+      verdict: {
+        rationality: "",
+        feasibility: "",
+        value_delta: "",
+        recommendation: "revise",
+        suggested_owners: [],
+      },
+      reply: trimmed,
+    };
+  }
+}
+
+// Note: llm_api_key is used strictly in-memory for the outbound call and NEVER stored or logged.
+collabRouter.post("/review", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = ReviewRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid review request", details: parsed.error.flatten() }, 400);
+  }
+  const input = parsed.data;
+  const targetUrl = resolveChatCompletionsUrl(input.llm_endpoint);
+
+  const systemPrompt = [
+    "你是 Daily: Project Desk 的多 AI 协作评审员。",
+    "请先严格判断用户提议的合理性、可行性、价值与增量，再给出建议结论与分工。",
+    "请只输出一个 JSON 对象，包含以下字段：",
+    '{"rationality":"合理性分析","feasibility":"可行性与成本/风险","value_delta":"相对现状的价值增量","recommendation":"go|revise|defer|drop","suggested_owners":["antigravity","codex"],"reply":"简洁总结与下一步建议"}',
+    input.system_context ? `附加项目上下文：\n${input.system_context}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await fetch(targetUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${input.llm_api_key}`,
+      },
+      body: JSON.stringify({
+        model: input.llm_model,
+        temperature: 0.2,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: input.content },
+        ],
+      }),
+    });
+  } catch (err) {
+    return c.json(
+      { error: `上游评审接口连接失败：${err instanceof Error ? err.message : String(err)}` },
+      502
+    );
+  }
+
+  const upstreamText = await upstreamRes.text();
+  if (!upstreamRes.ok) {
+    return c.json(
+      { error: `上游评审接口返回 HTTP ${upstreamRes.status}：${upstreamText.slice(0, 300)}` },
+      502
+    );
+  }
+
+  let assistantContent = "";
+  try {
+    const data = JSON.parse(upstreamText) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    assistantContent = String(data.choices?.[0]?.message?.content ?? "").trim();
+  } catch {
+    return c.json({ error: "上游评审接口返回了无法解析的非 JSON 响应" }, 502);
+  }
+
+  if (!assistantContent) {
+    return c.json({ error: "上游评审接口返回内容为空" }, 502);
+  }
+
+  const { verdict, reply } = parseReviewJson(assistantContent);
+  const id = newId();
+  const now = nowIso();
+  const mentions = extractMentions(
+    `${input.content} ${reply}`,
+    [...(input.mentions ?? []), ...verdict.suggested_owners]
+  );
+
+  await c.env.DB.prepare(
+    `INSERT INTO collab_messages (
+       id, thread_id, sender, mentions_json, stage, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, ?, 'review', ?, ?, NULL, ?)`
+  )
+    .bind(
+      id,
+      input.thread_id,
+      input.llm_model,
+      JSON.stringify(mentions),
+      reply,
+      JSON.stringify(verdict),
+      now
+    )
+    .run();
+
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  const message = mapCollabRow(row as Record<string, unknown>);
+
+  await writeDualLog(c.env.DB, {
+    entityType: "collab",
+    entityId: id,
+    actor: input.actor ?? input.llm_model,
+    action: "collab.review",
+    summary: `AI 评审 [${input.thread_id}] (${verdict.recommendation})：${reply.slice(0, 60)}`,
+    before: null,
+    after: message,
+    context: { model: input.llm_model },
+  });
+
+  return c.json({ message }, 201);
+});
+
+collabRouter.delete("/:id", async (c) => {
+  const id = c.req.param("id");
+  const actor = c.req.query("actor") ?? "human";
+  const existing = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  if (!existing) {
+    return c.json({ error: "Collab message not found" }, 404);
+  }
+  const before = mapCollabRow(existing as Record<string, unknown>);
+
+  await c.env.DB.prepare(`DELETE FROM collab_messages WHERE id = ?`).bind(id).run();
+
+  await writeDualLog(c.env.DB, {
+    entityType: "collab",
+    entityId: id,
+    actor,
+    action: "collab.delete",
+    summary: `删除协作消息 [${before.thread_id}]`,
+    before,
+    after: null,
+  });
+
+  return c.json({ ok: true, id });
+});
