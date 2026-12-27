@@ -1,0 +1,188 @@
+import { Hono } from "hono";
+import { parseMergedChat } from "@project-desk/shared";
+import {
+  type Env,
+  mapTaskRow,
+  newId,
+  nowIso,
+  resolveDefaultGroupId,
+  tryClaimWebhookEvent,
+  writeDualLog,
+} from "../db.ts";
+
+export const feishuRouter = new Hono<{ Bindings: Env }>();
+
+async function getFeishuTenantToken(
+  appId: string,
+  appSecret: string
+): Promise<string | null> {
+  const res = await fetch(
+    "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+    }
+  );
+  if (!res.ok) return null;
+  const data = (await res.json()) as { code?: number; tenant_access_token?: string };
+  return data.code === 0 ? (data.tenant_access_token ?? null) : null;
+}
+
+async function fetchFeishuMergedMessages(
+  token: string,
+  messageId: string
+): Promise<string | null> {
+  const res = await fetch(
+    `https://open.feishu.cn/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    code?: number;
+    data?: {
+      items?: Array<{
+        sender?: { id?: string };
+        msg_type?: string;
+        create_time?: string;
+        body?: { content?: string };
+      }>;
+    };
+  };
+  if (data.code !== 0 || !Array.isArray(data.data?.items)) return null;
+
+  const lines: string[] = [];
+  for (const item of data.data.items) {
+    const sender = item.sender?.id ?? "飞书成员";
+    let text = item.body?.content ?? "";
+    try {
+      const parsed = JSON.parse(text) as { text?: string };
+      if (typeof parsed.text === "string") text = parsed.text;
+    } catch {
+      // leave raw
+    }
+    if (item.msg_type !== "merge_forward") {
+      lines.push(`${sender}: ${text}`);
+    }
+  }
+  return lines.join("\n") || null;
+}
+
+feishuRouter.post("/", async (c) => {
+  const payload = (await c.req.json().catch(() => null)) as Record<string, any> | null;
+  if (!payload) {
+    return c.json({ error: "Invalid JSON payload" }, 400);
+  }
+
+  // 1. Feishu URL verification handshake
+  if (payload.type === "url_verification") {
+    const expectedToken = c.env.FEISHU_VERIFICATION_TOKEN;
+    if (expectedToken && payload.token !== expectedToken) {
+      return c.json({ error: "Invalid verification token" }, 401);
+    }
+    return c.json({ challenge: String(payload.challenge ?? "") });
+  }
+
+  // 2. Verify v2.0 header token when configured
+  const header = payload.header as Record<string, any> | undefined;
+  const expectedToken = c.env.FEISHU_VERIFICATION_TOKEN;
+  if (expectedToken && header?.token !== expectedToken) {
+    return c.json({ error: "Invalid verification token" }, 401);
+  }
+
+  const eventType = header?.event_type;
+  const eventId = header?.event_id ? String(header.event_id) : "";
+
+  if (eventType !== "im.message.receive_v1") {
+    return c.json({ ok: true, ignored: true, event_type: eventType ?? null });
+  }
+
+  if (eventId) {
+    const claimed = await tryClaimWebhookEvent(c.env.DB, "feishu", eventId);
+    if (!claimed) {
+      return c.json({ ok: true, duplicate: true, event_id: eventId });
+    }
+  }
+
+  const message = payload.event?.message as Record<string, any> | undefined;
+  const sender = payload.event?.sender?.sender_id?.open_id ?? "feishu-user";
+  const messageId = message?.message_id ? String(message.message_id) : "";
+  const messageType = String(message?.message_type ?? "text");
+  const rawContent = String(message?.content ?? "");
+
+  let transcript = rawContent;
+  let title = "飞书消息";
+
+  if (messageType === "text") {
+    try {
+      const obj = JSON.parse(rawContent) as { text?: string };
+      transcript = (obj.text ?? rawContent).trim();
+    } catch {
+      transcript = rawContent.trim();
+    }
+    const firstLine = transcript.split(/\r?\n/)[0] ?? "飞书消息";
+    title = firstLine.slice(0, 60);
+  } else if (messageType === "merge_forward") {
+    title = "飞书合并转发消息";
+    if (c.env.FEISHU_APP_ID && c.env.FEISHU_APP_SECRET && messageId) {
+      const tenantToken = await getFeishuTenantToken(
+        c.env.FEISHU_APP_ID,
+        c.env.FEISHU_APP_SECRET
+      );
+      if (tenantToken) {
+        const fetched = await fetchFeishuMergedMessages(tenantToken, messageId);
+        if (fetched) transcript = fetched;
+      }
+    }
+    const parsed = parseMergedChat({ title, raw_text: transcript });
+    transcript = parsed.flat_transcript || transcript;
+    title = parsed.summary_title;
+  } else {
+    title = `飞书${messageType}消息`;
+  }
+
+  const groupId = await resolveDefaultGroupId(
+    c.env.DB,
+    c.env.FEISHU_DEFAULT_GROUP ?? "Wanyou"
+  );
+  if (!groupId) {
+    return c.json({ error: "No project group available in database" }, 400);
+  }
+
+  const id = newId();
+  const now = nowIso();
+  await c.env.DB.prepare(
+    `INSERT INTO tasks (
+       id, group_id, project_id, title, status, priority, owner_ai,
+       next_action, blocker, detail_notes, due_at, remind_at, recurrence_rule,
+       subtasks_json, sort_order, completed_at, created_at, updated_at
+     ) VALUES (?, ?, NULL, ?, 'inbox', 'p2', NULL, ?, '', ?, NULL, NULL, NULL, '[]', 0, NULL, ?, ?)`
+  )
+    .bind(
+      id,
+      groupId,
+      title,
+      `确认来自飞书（${sender}）的消息`,
+      transcript,
+      now,
+      now
+    )
+    .run();
+
+  const row = await c.env.DB.prepare(`SELECT * FROM tasks WHERE id = ?`).bind(id).first();
+  const task = mapTaskRow(row as Record<string, unknown>);
+
+  await writeDualLog(c.env.DB, {
+    entityType: "task",
+    entityId: id,
+    groupId,
+    actor: "feishu-bot",
+    action: "webhook.feishu",
+    summary: `收到飞书消息入库收集箱：「${task.title}」`,
+    before: null,
+    after: task,
+    context: { event_id: eventId, message_id: messageId, message_type: messageType, sender },
+  });
+
+  return c.json({ ok: true, task });
+});

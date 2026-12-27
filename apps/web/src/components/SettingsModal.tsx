@@ -3,7 +3,10 @@ import {
   Bell,
   Bot,
   CalendarDays,
+  Check,
+  Copy,
   Download,
+  MessageSquareShare,
   Palette,
   Plus,
   RefreshCw,
@@ -16,9 +19,15 @@ import { createApiClient } from "../lib/api";
 import { clearCachedSnapshot } from "../lib/storage";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.6.0";
+const CURRENT_VERSION = "0.7.0";
 
-type SettingsTab = "connection" | "appearance" | "calendar" | "reminders" | "ai";
+type SettingsTab =
+  | "connection"
+  | "appearance"
+  | "calendar"
+  | "reminders"
+  | "ai"
+  | "protocols";
 
 interface SettingsModalProps {
   open: boolean;
@@ -33,6 +42,9 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
   const [newActor, setNewActor] = useState("");
   const [checking, setChecking] = useState(false);
   const [cacheCleared, setCacheCleared] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [testingRelay, setTestingRelay] = useState(false);
+  const [relayMsg, setRelayMsg] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{
     checked: boolean;
     version: string | null;
@@ -47,6 +59,7 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     { key: "calendar", label: "日历与工作日", icon: CalendarDays },
     { key: "reminders", label: "提醒与设备", icon: Bell },
     { key: "ai", label: "AI 协作身份", icon: Bot },
+    { key: "protocols", label: "微信 / 飞书", icon: MessageSquareShare },
   ];
 
   const handleCheckUpdate = async () => {
@@ -81,6 +94,46 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     if (!v || draft.aiActors.includes(v)) return;
     setDraft({ ...draft, aiActors: [...draft.aiActors, v] });
     setNewActor("");
+  };
+
+  const baseApi = (draft.apiUrl || "https://project-desk-api.prodigitree.workers.dev")
+    .trim()
+    .replace(/\/+$/, "");
+
+  const copyEndpoint = async (key: string, url: string) => {
+    await navigator.clipboard.writeText(url);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const sendTestWeChatRelay = async () => {
+    setTestingRelay(true);
+    setRelayMsg(null);
+    try {
+      const sampleXml = `<recordinfo><datalist><dataitem><sourcename>同事A</sourcename><sourcetime>2026-12-27 21:40</sourcetime><datadesc>这是来自设置页的嵌套合并转发测试</datadesc></dataitem><dataitem><sourcename>同事B</sourcename><sourcetime>2026-12-27 21:42</sourcetime><datatitle>内部讨论</datatitle><recordxml>&lt;recordinfo&gt;&lt;datalist&gt;&lt;dataitem&gt;&lt;sourcename&gt;负责人C&lt;/sourcename&gt;&lt;datadesc&gt;请先验证收集箱能否展开第2层&lt;/datadesc&gt;&lt;/dataitem&gt;&lt;/datalist&gt;&lt;/recordinfo&gt;</recordxml></dataitem></datalist></recordinfo>`;
+      const res = await fetch(`${baseApi}/webhooks/wechat/relay`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(draft.apiToken.trim()
+            ? { Authorization: `Bearer ${draft.apiToken.trim()}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          title: "微信嵌套合并转发测试",
+          xml: sampleXml,
+        }),
+      });
+      if (!res.ok) {
+        setRelayMsg(`测试失败（HTTP ${res.status}）`);
+      } else {
+        setRelayMsg("已写入收集箱！请关闭设置并刷新任务表（筛选：收集箱）查看。");
+      }
+    } catch (err) {
+      setRelayMsg(err instanceof Error ? err.message : "请求失败");
+    } finally {
+      setTestingRelay(false);
+    }
   };
 
   return (
@@ -428,6 +481,92 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                         className="rounded border border-slate-200 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-900"
                       />
                     </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {tab === "protocols" && (
+              <>
+                <p className="text-slate-500 dark:text-slate-400">
+                  以下在线协议端点均已随 Cloudflare Workers 线上部署就绪，直接复制到飞书 / 微信客服 / 自动化脚本中配置即可：
+                </p>
+                <div className="space-y-2.5">
+                  {[
+                    {
+                      key: "feishu",
+                      title: "飞书机器人事件回调（im.message.receive_v1）",
+                      url: `${baseApi}/webhooks/feishu`,
+                      desc: "默认归入项目组 Wanyou，支持 url_verification 握手、文本与 merge_forward 合并转发。",
+                    },
+                    {
+                      key: "wechat_kf",
+                      title: "微信客服 / AI 工具人好友（WeCom KF）",
+                      url: `${baseApi}/webhooks/wechat/kf`,
+                      desc: "默认归入项目组 Daily，支持 AES 验签解密及递归拆解嵌套 merged_msg。",
+                    },
+                    {
+                      key: "wechat_relay",
+                      title: "微信中转直通（支持原生 <recordinfo> 嵌套 XML）",
+                      url: `${baseApi}/webhooks/wechat/relay`,
+                      desc: "使用 Bearer API_TOKEN 鉴权，直接接收转发的 XML / 文本 / JSON 消息入库收集箱。",
+                    },
+                    {
+                      key: "mcp",
+                      title: "在线远程 MCP（Streamable HTTP JSON-RPC 2.0）",
+                      url: `${baseApi}/mcp`,
+                      desc: "使用 Bearer API_TOKEN 鉴权，供云端 Agent 24/7 读写任务与共享记忆。",
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.key}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          {item.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void copyEndpoint(item.key, item.url)}
+                          className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-[11px] text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700"
+                        >
+                          {copiedKey === item.key ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {copiedKey === item.key ? "已复制" : "复制地址"}
+                        </button>
+                      </div>
+                      <code className="mt-1.5 block break-all rounded bg-slate-900 px-2 py-1 font-mono text-[11px] text-sky-300">
+                        {item.url}
+                      </code>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.desc}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900 dark:bg-sky-950/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-sky-900 dark:text-sky-200">
+                      一键端到端测试：模拟微信嵌套合并转发入库
+                    </span>
+                    <button
+                      type="button"
+                      disabled={testingRelay}
+                      onClick={() => void sendTestWeChatRelay()}
+                      className="rounded-md bg-sky-600 px-3 py-1.5 font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                    >
+                      {testingRelay ? "发送中..." : "发送测试消息"}
+                    </button>
+                  </div>
+                  {relayMsg && (
+                    <p className="mt-2 text-[11px] text-sky-800 dark:text-sky-300">
+                      {relayMsg}
+                    </p>
                   )}
                 </div>
               </>

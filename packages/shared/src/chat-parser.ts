@@ -19,6 +19,152 @@ export interface ParseMergedChatInput {
   raw_text?: string;
 }
 
+function unescapeXmlEntities(str: string): string {
+  return str
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function extractTag(block: string, tag: string): string | undefined {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i");
+  const match = re.exec(block);
+  if (!match) return undefined;
+  return unescapeXmlEntities(match[1]).trim();
+}
+
+/**
+ * Extract top-level <dataitem ...>...</dataitem> blocks safely even when nested
+ * <recordxml> contains inner <dataitem> elements.
+ */
+function extractTopLevelDataItems(xml: string): string[] {
+  const items: string[] = [];
+  const openRe = /<dataitem(?:\s[^>]*)?>/gi;
+  const closeTag = "</dataitem>";
+  let pos = 0;
+
+  while (pos < xml.length) {
+    openRe.lastIndex = pos;
+    const openMatch = openRe.exec(xml);
+    if (!openMatch) break;
+
+    let depth = 1;
+    let cursor = openMatch.index + openMatch[0].length;
+    const contentStart = cursor;
+
+    while (depth > 0 && cursor < xml.length) {
+      const nextOpenRe = /<dataitem(?:\s[^>]*)?>/gi;
+      nextOpenRe.lastIndex = cursor;
+      const nextOpen = nextOpenRe.exec(xml);
+      const nextCloseIdx = xml.toLowerCase().indexOf(closeTag, cursor);
+
+      if (nextCloseIdx === -1) {
+        cursor = xml.length;
+        break;
+      }
+
+      if (nextOpen && nextOpen.index < nextCloseIdx) {
+        depth += 1;
+        cursor = nextOpen.index + nextOpen[0].length;
+      } else {
+        depth -= 1;
+        if (depth === 0) {
+          items.push(xml.slice(contentStart, nextCloseIdx));
+        }
+        cursor = nextCloseIdx + closeTag.length;
+      }
+    }
+
+    pos = cursor;
+  }
+
+  return items;
+}
+
+function extractTopLevelTagContent(xml: string, tagName: string): string | undefined {
+  const lower = xml.toLowerCase();
+  const openRe = new RegExp(`<${tagName}(?:\\s[^>]*)?>`, "gi");
+  const closeTag = `</${tagName.toLowerCase()}>`;
+  const openMatch = openRe.exec(xml);
+  if (!openMatch) return undefined;
+
+  let depth = 1;
+  let cursor = openMatch.index + openMatch[0].length;
+  const contentStart = cursor;
+
+  while (depth > 0 && cursor < xml.length) {
+    const nextOpenRe = new RegExp(`<${tagName}(?:\\s[^>]*)?>`, "gi");
+    nextOpenRe.lastIndex = cursor;
+    const nextOpen = nextOpenRe.exec(xml);
+    const nextCloseIdx = lower.indexOf(closeTag, cursor);
+
+    if (nextCloseIdx === -1) return undefined;
+
+    if (nextOpen && nextOpen.index < nextCloseIdx) {
+      depth += 1;
+      cursor = nextOpen.index + nextOpen[0].length;
+    } else {
+      depth -= 1;
+      if (depth === 0) {
+        return xml.slice(contentStart, nextCloseIdx);
+      }
+      cursor = nextCloseIdx + closeTag.length;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Parse WeChat native `<recordinfo><datalist><dataitem>...</dataitem></datalist></recordinfo>`
+ * including arbitrarily nested `<recordxml>` (raw or HTML-escaped).
+ */
+export function parseWeChatRecordXml(rawXml: string, maxDepthGuard = 10): ChatMessageNode[] {
+  if (maxDepthGuard <= 0) return [];
+  const trimmed = rawXml.trim();
+  const normalized =
+    !trimmed.startsWith("<") &&
+    (trimmed.includes("&lt;recordinfo") || trimmed.includes("&lt;dataitem"))
+      ? unescapeXmlEntities(trimmed)
+      : trimmed;
+
+  const datalistContent = extractTopLevelTagContent(normalized, "datalist") ?? normalized;
+  const itemBlocks = extractTopLevelDataItems(datalistContent);
+  const nodes: ChatMessageNode[] = [];
+
+  for (const block of itemBlocks) {
+    const sender = extractTag(block, "sourcename") ?? "未知发送者";
+    const timestamp = extractTag(block, "sourcetime");
+    const datadesc = extractTag(block, "datadesc") ?? "";
+    const datatitle = extractTag(block, "datatitle");
+    const content = datadesc || datatitle || "[非文本消息]";
+
+    let children: ChatMessageNode[] | undefined;
+    const nestedXml = extractTag(block, "recordxml");
+    if (nestedXml && (nestedXml.includes("<dataitem") || nestedXml.includes("&lt;dataitem"))) {
+      const parsedChildren = parseWeChatRecordXml(nestedXml, maxDepthGuard - 1);
+      if (parsedChildren.length > 0) children = parsedChildren;
+    } else if (block.toLowerCase().includes("<datalist")) {
+      const innerList = extractTag(block, "datalist");
+      if (innerList) {
+        const parsedChildren = parseWeChatRecordXml(innerList, maxDepthGuard - 1);
+        if (parsedChildren.length > 0) children = parsedChildren;
+      }
+    }
+
+    nodes.push({
+      sender,
+      ...(timestamp ? { timestamp } : {}),
+      content,
+      ...(children ? { children } : {}),
+    });
+  }
+
+  return nodes;
+}
+
 function walkNodes(
   nodes: readonly ChatMessageNode[],
   depth: number,
@@ -58,20 +204,33 @@ export function parseMergedChat(input: ParseMergedChatInput): ParsedChatThread {
   if (Array.isArray(input.messages) && input.messages.length > 0) {
     walkNodes(input.messages, 1, participants, lines, stats);
   } else if (input.raw_text && input.raw_text.trim().length > 0) {
-    const rawLines = input.raw_text
-      .split(/\r?\n/)
-      .map((l) => l.trimEnd())
-      .filter((l) => l.trim().length > 0);
+    const raw = input.raw_text;
+    const looksLikeWeChatXml =
+      /<recordinfo|<dataitem|&lt;recordinfo|&lt;dataitem/i.test(raw);
 
-    stats.maxDepth = 1;
-    for (const rawLine of rawLines) {
-      stats.count += 1;
-      const trimmed = rawLine.trim();
-      const speakerMatch = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(trimmed);
-      if (speakerMatch) {
-        participants.add(speakerMatch[1].trim());
+    if (looksLikeWeChatXml) {
+      const xmlNodes = parseWeChatRecordXml(raw);
+      if (xmlNodes.length > 0) {
+        walkNodes(xmlNodes, 1, participants, lines, stats);
       }
-      lines.push(trimmed);
+    }
+
+    if (stats.count === 0) {
+      const rawLines = raw
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim().length > 0);
+
+      stats.maxDepth = 1;
+      for (const rawLine of rawLines) {
+        stats.count += 1;
+        const trimmed = rawLine.trim();
+        const speakerMatch = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(trimmed);
+        if (speakerMatch) {
+          participants.add(speakerMatch[1].trim());
+        }
+        lines.push(trimmed);
+      }
     }
   }
 

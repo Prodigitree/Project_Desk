@@ -12,6 +12,8 @@ import { updatesRouter } from "./routes/updates.ts";
 import { exportRouter, ingestRouter } from "./routes/ingest.ts";
 import { memoriesRouter } from "./routes/memories.ts";
 import { createMcpRouter } from "./routes/mcp.ts";
+import { feishuRouter } from "./routes/feishu.ts";
+import { wechatPublicRouter, wechatRelayRouter } from "./routes/wechat.ts";
 
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>();
@@ -19,11 +21,15 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.6.0" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.7.0" })
   );
 
   // Public release update proxy (no API token required)
   app.route("/updates", updatesRouter);
+
+  // Official platform webhooks (use their own verification tokens / AES signatures)
+  app.route("/webhooks/feishu", feishuRouter);
+  app.route("/webhooks/wechat", wechatPublicRouter);
 
   const authMiddleware = async (
     c: {
@@ -48,10 +54,11 @@ export function createApp() {
     return next();
   };
 
-  // Bearer token auth for all /api/* and online /mcp routes
+  // Bearer token auth for all /api/*, online /mcp, and /webhooks/wechat/relay routes
   app.use("/api/*", authMiddleware);
   app.use("/mcp", authMiddleware);
   app.use("/mcp/*", authMiddleware);
+  app.use("/webhooks/wechat/relay", authMiddleware);
 
   app.route("/api/v1/snapshot", snapshotRouter);
   app.route("/api/v1/groups", groupsRouter);
@@ -67,6 +74,7 @@ export function createApp() {
   app.route("/api/v1/export", exportRouter);
   app.route("/api/v1/memories", memoriesRouter);
   app.route("/mcp", createMcpRouter(app));
+  app.route("/webhooks/wechat", wechatRelayRouter);
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {

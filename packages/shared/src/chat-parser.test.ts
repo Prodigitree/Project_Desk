@@ -47,4 +47,31 @@ describe("Merged & nested chat parser", () => {
     assert.equal(parsed.max_depth, 1);
     assert.deepEqual(parsed.participants, ["Alice", "Bob"]);
   });
+
+  it("parses native WeChat <recordinfo> XML with nested escaped <recordxml>", () => {
+    const xml = `
+      <recordinfo>
+        <datalist count="2">
+          <dataitem datatype="1" dataid="1">
+            <sourcename>张伟</sourcename>
+            <sourcetime>2026-12-27 10:00</sourcetime>
+            <datadesc>这是外层合并转发</datadesc>
+          </dataitem>
+          <dataitem datatype="17" dataid="2">
+            <sourcename>李娜</sourcename>
+            <sourcetime>2026-12-27 10:05</sourcetime>
+            <datatitle>群聊的聊天记录</datatitle>
+            <recordxml>&lt;recordinfo&gt;&lt;datalist&gt;&lt;dataitem datatype=&quot;1&quot;&gt;&lt;sourcename&gt;王强&lt;/sourcename&gt;&lt;sourcetime&gt;2026-12-27 09:55&lt;/sourcetime&gt;&lt;datadesc&gt;请先接入微信和飞书协议&lt;/datadesc&gt;&lt;/dataitem&gt;&lt;/datalist&gt;&lt;/recordinfo&gt;</recordxml>
+          </dataitem>
+        </datalist>
+      </recordinfo>
+    `;
+
+    const parsed = parseMergedChat({ raw_text: xml });
+    assert.equal(parsed.message_count, 3);
+    assert.equal(parsed.max_depth, 2);
+    assert.deepEqual(parsed.participants, ["张伟", "李娜", "王强"]);
+    assert.match(parsed.flat_transcript, /\[嵌套第2层\] 王强/);
+    assert.match(parsed.flat_transcript, /请先接入微信和飞书协议/);
+  });
 });

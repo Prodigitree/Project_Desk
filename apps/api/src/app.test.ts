@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createApp } from "./index.ts";
+import { convertWeComMergedMsg } from "./routes/wechat.ts";
 import type { Env } from "./db.ts";
 
 function createTestD1(sqlPaths: string[]): D1Database {
@@ -60,6 +61,7 @@ describe("Project Desk API integration", () => {
   const migrationPaths = [
     resolve(import.meta.dirname, "../migrations/0001_init.sql"),
     resolve(import.meta.dirname, "../migrations/0002_memories.sql"),
+    resolve(import.meta.dirname, "../migrations/0003_webhook_state.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -366,7 +368,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.6.0");
+    assert.equal(dump.version, "0.7.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -464,5 +466,145 @@ describe("Project Desk API integration", () => {
     const md = await snapRes.text();
     assert.match(md, /共享记忆 \(1\)/);
     assert.match(md, /操作者身份区分/);
+  });
+
+  it("handles Feishu webhook verification, idempotency, WeChat nested XML relay, and WeCom merged_msg conversion", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      API_TOKEN: "relay-secret",
+      DEV_ALLOW_NO_AUTH: "false",
+      FEISHU_VERIFICATION_TOKEN: "feishu-tok",
+      FEISHU_DEFAULT_GROUP: "Wanyou",
+      WECHAT_DEFAULT_GROUP: "Daily",
+    };
+
+    const adminHeaders = {
+      Authorization: "Bearer relay-secret",
+      "content-type": "application/json",
+    };
+
+    // Seed Wanyou & Daily groups
+    await app.request(
+      "/api/v1/groups",
+      { method: "POST", headers: adminHeaders, body: JSON.stringify({ name: "Wanyou" }) },
+      env
+    );
+    await app.request(
+      "/api/v1/groups",
+      { method: "POST", headers: adminHeaders, body: JSON.stringify({ name: "Daily" }) },
+      env
+    );
+
+    // 1. Feishu url_verification handshake
+    const verifyRes = await app.request(
+      "/webhooks/feishu",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          type: "url_verification",
+          token: "feishu-tok",
+          challenge: "hello-feishu",
+        }),
+      },
+      env
+    );
+    assert.equal(verifyRes.status, 200);
+    assert.equal(((await verifyRes.json()) as any).challenge, "hello-feishu");
+
+    // 2. Feishu message event + idempotency dedup
+    const eventPayload = {
+      header: {
+        event_id: "evt-001",
+        event_type: "im.message.receive_v1",
+        token: "feishu-tok",
+      },
+      event: {
+        sender: { sender_id: { open_id: "ou_123" } },
+        message: {
+          message_id: "om_123",
+          message_type: "text",
+          content: JSON.stringify({ text: "明早十点对接飞书接口" }),
+        },
+      },
+    };
+    const ev1 = await app.request(
+      "/webhooks/feishu",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(eventPayload),
+      },
+      env
+    );
+    assert.equal(ev1.status, 200);
+    assert.equal(((await ev1.json()) as any).task.status, "inbox");
+
+    const ev2 = await app.request(
+      "/webhooks/feishu",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(eventPayload),
+      },
+      env
+    );
+    assert.equal(ev2.status, 200);
+    assert.equal(((await ev2.json()) as any).duplicate, true);
+
+    // 3. WeChat relay requires API_TOKEN and parses nested <recordinfo> XML
+    const unauthRelay = await app.request(
+      "/webhooks/wechat/relay",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ raw_text: "test" }),
+      },
+      env
+    );
+    assert.equal(unauthRelay.status, 401);
+
+    const relayRes = await app.request(
+      "/webhooks/wechat/relay",
+      {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          title: "微信嵌套 XML 测试",
+          xml: `<recordinfo><datalist><dataitem><sourcename>A</sourcename><datadesc>外层</datadesc></dataitem><dataitem><sourcename>B</sourcename><datatitle>嵌套</datatitle><recordxml>&lt;recordinfo&gt;&lt;datalist&gt;&lt;dataitem&gt;&lt;sourcename&gt;C&lt;/sourcename&gt;&lt;datadesc&gt;内层任务&lt;/datadesc&gt;&lt;/dataitem&gt;&lt;/datalist&gt;&lt;/recordinfo&gt;</recordxml></dataitem></datalist></recordinfo>`,
+        }),
+      },
+      env
+    );
+    assert.equal(relayRes.status, 201);
+    const relayData = (await relayRes.json()) as any;
+    assert.equal(relayData.parsed.max_depth, 2);
+    assert.match(relayData.task.detail_notes, /\[嵌套第2层\] C: 内层任务/);
+
+    // 4. WeCom KF recursive merged_msg converter
+    const nodes = convertWeComMergedMsg({
+      title: "外层群聊",
+      item: [
+        {
+          msgtype: "merged_msg",
+          sender_name: "李四",
+          msg_content: JSON.stringify({
+            merged_msg: {
+              title: "内层讨论",
+              item: [
+                {
+                  msgtype: "text",
+                  sender_name: "王五",
+                  msg_content: JSON.stringify({ text: { content: "收到，马上同步" } }),
+                },
+              ],
+            },
+          }),
+        },
+      ],
+    });
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].children?.[0].content, "收到，马上同步");
   });
 });

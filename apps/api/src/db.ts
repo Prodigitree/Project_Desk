@@ -5,6 +5,52 @@ export interface Env {
   API_TOKEN?: string;
   DEV_ALLOW_NO_AUTH?: string;
   GITHUB_REPO?: string;
+  // Feishu bot webhook secrets/vars (optional)
+  FEISHU_VERIFICATION_TOKEN?: string;
+  FEISHU_APP_ID?: string;
+  FEISHU_APP_SECRET?: string;
+  FEISHU_DEFAULT_GROUP?: string;
+  // WeChat Customer Service (WeCom KF) secrets/vars (optional)
+  WECHAT_KF_TOKEN?: string;
+  WECHAT_KF_ENCODING_AES_KEY?: string;
+  WECHAT_KF_CORP_ID?: string;
+  WECHAT_KF_SECRET?: string;
+  WECHAT_DEFAULT_GROUP?: string;
+}
+
+export async function resolveDefaultGroupId(
+  db: D1Database,
+  preferred?: string | null
+): Promise<string | null> {
+  if (preferred && preferred.trim().length > 0) {
+    const clean = preferred.trim();
+    const byIdOrName = (await db
+      .prepare(`SELECT id FROM project_groups WHERE id = ? OR name = ? LIMIT 1`)
+      .bind(clean, clean)
+      .first()) as { id?: string } | null;
+    if (byIdOrName?.id) return String(byIdOrName.id);
+  }
+  const fallback = (await db
+    .prepare(`SELECT id FROM project_groups WHERE archived = 0 ORDER BY sort_order ASC, created_at ASC LIMIT 1`)
+    .first()) as { id?: string } | null;
+  return fallback?.id ? String(fallback.id) : null;
+}
+
+export async function tryClaimWebhookEvent(
+  db: D1Database,
+  source: string,
+  eventId: string
+): Promise<boolean> {
+  const existing = await db
+    .prepare(`SELECT event_id FROM webhook_dedup WHERE source = ? AND event_id = ?`)
+    .bind(source, eventId)
+    .first();
+  if (existing) return false;
+  await db
+    .prepare(`INSERT INTO webhook_dedup (source, event_id, created_at) VALUES (?, ?, ?)`)
+    .bind(source, eventId, nowIso())
+    .run();
+  return true;
 }
 
 export function newId(): string {
