@@ -1,0 +1,45 @@
+# Node / TypeScript
+node_modules/
+dist/
+dist-ssr/
+*.local
+.npm
+.pnpm-store/
+.turbo/
+.wrangler/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Android
+*.apk
+*.aab
+android/app/build/
+android/.gradle/
+android/local.properties
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
