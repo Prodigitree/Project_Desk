@@ -1,0 +1,230 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createApp } from "./index.ts";
+import type { Env } from "./db.ts";
+
+function createTestD1(sqlPath: string): D1Database {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  const migrationSql = readFileSync(sqlPath, "utf8");
+  sqlite.exec(migrationSql);
+
+  const makeStatement = (query: string, params: unknown[] = []) => ({
+    bind(...values: unknown[]) {
+      return makeStatement(query, values);
+    },
+    async all() {
+      const stmt = sqlite.prepare(query);
+      const results = stmt.all(...(params as any[]));
+      return { results, success: true, meta: {} };
+    },
+    async first() {
+      const stmt = sqlite.prepare(query);
+      const row = stmt.get(...(params as any[]));
+      return row ?? null;
+    },
+    async run() {
+      const stmt = sqlite.prepare(query);
+      const info = stmt.run(...(params as any[]));
+      return { success: true, meta: { changes: Number(info.changes) } };
+    },
+  });
+
+  return {
+    prepare(query: string) {
+      return makeStatement(query);
+    },
+    async batch(statements: any[]) {
+      const results = [];
+      sqlite.exec("BEGIN");
+      try {
+        for (const s of statements) {
+          results.push(await s.run());
+        }
+        sqlite.exec("COMMIT");
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
+      }
+      return results;
+    },
+  } as unknown as D1Database;
+}
+
+describe("Project Desk API integration", () => {
+  const migrationPath = resolve(import.meta.dirname, "../migrations/0001_init.sql");
+
+  it("enforces bearer token when API_TOKEN is set", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPath),
+      API_TOKEN: "secret-123",
+      DEV_ALLOW_NO_AUTH: "false",
+    };
+
+    const health = await app.request("/health", {}, env);
+    assert.equal(health.status, 200);
+
+    const unauth = await app.request("/api/v1/groups", {}, env);
+    assert.equal(unauth.status, 401);
+
+    const auth = await app.request(
+      "/api/v1/groups",
+      { headers: { Authorization: "Bearer secret-123" } },
+      env
+    );
+    assert.equal(auth.status, 200);
+  });
+
+  it("runs full lifecycle: groups, project brief+decision, tasks, dual logs, calendar, snapshot, reminder ack", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPath),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const req = (path: string, init?: RequestInit) => app.request(path, init, env);
+    const jsonPost = (path: string, body: unknown, method = "POST") =>
+      req(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    // 1. Create groups
+    const g1Res = await jsonPost("/api/v1/groups", {
+      name: "Wanyou",
+      description: "Work projects",
+      actor: "human",
+    });
+    assert.equal(g1Res.status, 201);
+    const { group: wanyou } = (await g1Res.json()) as any;
+
+    const g2Res = await jsonPost("/api/v1/groups", {
+      name: "Daily",
+      description: "Personal todos",
+      actor: "human",
+    });
+    assert.equal(g2Res.status, 201);
+
+    // 2. Create project with brief + decision
+    const pRes = await jsonPost("/api/v1/projects", {
+      group_id: wanyou.id,
+      name: "Project Desk",
+      brief: "Human + Multi-AI collaborative sync hub",
+      actor: "gemini",
+    });
+    assert.equal(pRes.status, 201);
+    const { project } = (await pRes.json()) as any;
+
+    const dRes = await jsonPost(`/api/v1/projects/${project.id}/decisions`, {
+      title: "Backend choice",
+      decision: "Cloudflare Workers + D1",
+      rationale: "$0/mo and never pauses",
+      decided_by: "human",
+      actor: "codex",
+    });
+    assert.equal(dRes.status, 201);
+
+    // 3. Create task with reminder and update status to done -> verify dual logs
+    const tRes = await jsonPost("/api/v1/tasks", {
+      group_id: wanyou.id,
+      project_id: project.id,
+      title: "Implement MCP server",
+      status: "in_progress",
+      priority: "p1",
+      owner_ai: "codex",
+      next_action: "Add snapshot and task tools",
+      remind_at: "2026-12-27T09:00:00Z",
+      actor: "codex",
+      context: { session: "test-1" },
+    });
+    assert.equal(tRes.status, 201);
+    const { task } = (await tRes.json()) as any;
+
+    // 4. Reminder pending & cross-device ack deduplication
+    const pendingBefore = (await (
+      await req("/api/v1/reminders/pending?now=2026-12-27T10:00:00Z&device_id=win-1")
+    ).json()) as any;
+    assert.equal(pendingBefore.reminders.length, 1);
+
+    const ackRes = await jsonPost("/api/v1/reminders/ack", {
+      target_type: "task",
+      target_id: task.id,
+      remind_at: "2026-12-27T09:00:00Z",
+      action: "dismissed",
+      device_id: "win-1",
+    });
+    assert.equal(ackRes.status, 200);
+
+    const pendingAfter = (await (
+      await req("/api/v1/reminders/pending?now=2026-12-27T10:00:00Z&device_id=android-1")
+    ).json()) as any;
+    assert.equal(pendingAfter.reminders.length, 0);
+
+    // 5. Update task status to done
+    const uRes = await jsonPost(
+      `/api/v1/tasks/${task.id}`,
+      { status: "done", actor: "gemini", context: { note: "verified" } },
+      "PATCH"
+    );
+    assert.equal(uRes.status, 200);
+    const { task: updated } = (await uRes.json()) as any;
+    assert.equal(updated.status, "done");
+    assert.ok(updated.completed_at);
+
+    // 6. Verify dual logs
+    const rLogs = (await (await req("/api/v1/logs/readable?limit=20")).json()) as any;
+    const aLogs = (await (await req("/api/v1/logs/ai?limit=20")).json()) as any;
+    assert.ok(rLogs.logs.length >= 6);
+    assert.equal(rLogs.logs.length, aLogs.logs.length);
+    const updateAiLog = aLogs.logs.find((l: any) => l.action === "task.update");
+    assert.ok(updateAiLog);
+    assert.ok(updateAiLog.before_json);
+    assert.ok(updateAiLog.after_json);
+
+    // 7. Calendar override & schedule event
+    const ovRes = await jsonPost(
+      "/api/v1/calendar/overrides/2026-12-30",
+      { day_type: "leave", note: "考试请假", actor: "human" },
+      "PUT"
+    );
+    assert.equal(ovRes.status, 200);
+
+    const calData = (await (
+      await req("/api/v1/calendar/days?start=2026-12-29&end=2027-01-01")
+    ).json()) as any;
+    assert.equal(calData.days[1].day_type, "leave");
+    assert.equal(calData.days[1].is_workday, false);
+    assert.equal(calData.days[3].day_type, "holiday");
+
+    const evRes = await jsonPost("/api/v1/schedule/events", {
+      title: "第一场考试",
+      event_type: "exam",
+      start_at: "2026-12-30T14:00:00+08:00",
+    });
+    assert.equal(evRes.status, 201);
+
+    // 8. Snapshot JSON & Markdown
+    const snapJson = (await (
+      await req("/api/v1/snapshot?group_id=" + wanyou.id + "&include_done=true&start=2026-12-29&days=5")
+    ).json()) as any;
+    assert.equal(snapJson.groups.length, 1);
+    assert.equal(snapJson.projects.length, 1);
+    assert.equal(snapJson.projects[0].decisions.length, 1);
+    assert.equal(snapJson.tasks.length, 1);
+
+    const snapMdRes = await req(
+      "/api/v1/snapshot?include_done=true&format=markdown&start=2026-12-29&days=5"
+    );
+    assert.equal(snapMdRes.status, 200);
+    const md = await snapMdRes.text();
+    assert.match(md, /Daily: Project Desk 快照/);
+    assert.match(md, /Cloudflare Workers \+ D1/);
+    assert.match(md, /考试请假/);
+    assert.match(md, /第一场考试/);
+  });
+});

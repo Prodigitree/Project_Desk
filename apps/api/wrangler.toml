@@ -1,0 +1,15 @@
+name = "project-desk-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "project-desk-db"
+# Create with: npx wrangler d1 create project-desk-db
+# Then replace this placeholder with the returned database_id.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+# Local development allows requests without Authorization header when API_TOKEN is unset.
+# In production, set DEV_ALLOW_NO_AUTH = "false" and run: npx wrangler secret put API_TOKEN
+DEV_ALLOW_NO_AUTH = "true"

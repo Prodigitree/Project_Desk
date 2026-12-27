@@ -1,0 +1,129 @@
+import type { LogEntityType, Subtask, Task } from "@project-desk/shared";
+
+export interface Env {
+  DB: D1Database;
+  API_TOKEN?: string;
+  DEV_ALLOW_NO_AUTH?: string;
+}
+
+export function newId(): string {
+  return crypto.randomUUID();
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export interface DualLogParams {
+  entityType: LogEntityType;
+  entityId: string;
+  groupId?: string | null;
+  projectId?: string | null;
+  actor: string;
+  action: string;
+  summary: string;
+  before?: unknown;
+  after?: unknown;
+  context?: Record<string, unknown> | null;
+}
+
+export async function writeDualLog(
+  db: D1Database,
+  params: DualLogParams
+): Promise<void> {
+  const createdAt = nowIso();
+  const readableId = newId();
+  const aiId = newId();
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO readable_logs (id, entity_type, entity_id, group_id, project_id, actor, summary, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        readableId,
+        params.entityType,
+        params.entityId,
+        params.groupId ?? null,
+        params.projectId ?? null,
+        params.actor,
+        params.summary,
+        createdAt
+      ),
+    db
+      .prepare(
+        `INSERT INTO ai_logs (id, entity_type, entity_id, group_id, project_id, actor, action, before_json, after_json, context_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        aiId,
+        params.entityType,
+        params.entityId,
+        params.groupId ?? null,
+        params.projectId ?? null,
+        params.actor,
+        params.action,
+        params.before !== undefined ? JSON.stringify(params.before) : null,
+        params.after !== undefined ? JSON.stringify(params.after) : null,
+        params.context ? JSON.stringify(params.context) : null,
+        createdAt
+      ),
+  ]);
+}
+
+export function mapGroupRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ""),
+    color: String(row.color ?? "#64748b"),
+    sort_order: Number(row.sort_order ?? 0),
+    archived: Boolean(row.archived),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export function mapTaskRow(row: Record<string, unknown>): Task {
+  let subtasks: Subtask[] = [];
+  if (typeof row.subtasks_json === "string" && row.subtasks_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.subtasks_json);
+      if (Array.isArray(parsed)) subtasks = parsed;
+    } catch {
+      subtasks = [];
+    }
+  }
+  return {
+    id: String(row.id),
+    group_id: String(row.group_id),
+    project_id: row.project_id ? String(row.project_id) : null,
+    title: String(row.title),
+    status: row.status as Task["status"],
+    priority: row.priority as Task["priority"],
+    owner_ai: row.owner_ai ? String(row.owner_ai) : null,
+    next_action: String(row.next_action ?? ""),
+    blocker: String(row.blocker ?? ""),
+    detail_notes: String(row.detail_notes ?? ""),
+    due_at: row.due_at ? String(row.due_at) : null,
+    remind_at: row.remind_at ? String(row.remind_at) : null,
+    recurrence_rule: (row.recurrence_rule ?? null) as Task["recurrence_rule"],
+    subtasks,
+    sort_order: Number(row.sort_order ?? 0),
+    completed_at: row.completed_at ? String(row.completed_at) : null,
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export function mapDeviceRow(row: Record<string, unknown>) {
+  return {
+    device_id: String(row.device_id),
+    device_name: String(row.device_name),
+    platform: String(row.platform ?? "web"),
+    routing_mode: String(row.routing_mode ?? "active_device"),
+    is_primary: Boolean(row.is_primary),
+    last_active_at: String(row.last_active_at),
+  };
+}

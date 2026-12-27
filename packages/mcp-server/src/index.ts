@@ -1,0 +1,314 @@
+#!/usr/bin/env node
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import {
+  EventTypeSchema,
+  OverrideDayTypeSchema,
+  ProjectStatusSchema,
+  RecurrenceRuleSchema,
+  SubtaskSchema,
+  TaskPrioritySchema,
+  TaskStatusSchema,
+} from "@project-desk/shared";
+import { buildQuery, ProjectDeskClient } from "./client.js";
+
+const apiUrl = process.env.PROJECT_DESK_API_URL ?? "http://127.0.0.1:8787";
+const apiToken = process.env.PROJECT_DESK_API_TOKEN || undefined;
+const defaultActor = process.env.PROJECT_DESK_ACTOR ?? "mcp-ai";
+
+const client = new ProjectDeskClient({
+  baseUrl: apiUrl,
+  apiToken,
+  defaultActor,
+});
+
+function okJson(data: unknown) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+  };
+}
+
+const server = new McpServer({
+  name: "project-desk",
+  version: "0.1.0",
+});
+
+// 1. Fast Global Snapshot
+server.tool(
+  "desk_get_snapshot",
+  "一次抓取项目组、项目（含简报与已定决策）、任务、近期工作日与日程、最近可读日志，用于 AI 秒级同步全局上下文。",
+  {
+    group_id: z.string().optional().describe("按项目组 ID 筛选"),
+    project_id: z.string().optional().describe("按项目 ID 筛选"),
+    include_done: z.boolean().optional().default(false).describe("是否包含已完成任务"),
+    days: z.number().int().min(1).max(60).optional().default(14).describe("向后查询多少天的日历与日程"),
+    format: z.enum(["markdown", "json"]).optional().default("markdown").describe("返回格式：markdown 更紧凑，json 更适合程序处理"),
+  },
+  async ({ group_id, project_id, include_done, days, format }) => {
+    const qs = buildQuery({ group_id, project_id, include_done, days, format });
+    if (format === "markdown") {
+      const text = await client.requestText(`/api/v1/snapshot${qs}`);
+      return { content: [{ type: "text", text }] };
+    }
+    const data = await client.requestJson(`/api/v1/snapshot${qs}`);
+    return okJson(data);
+  }
+);
+
+// 2. Project Groups
+server.tool(
+  "desk_list_groups",
+  "列出全部项目组（如 Wanyou、Daily）。",
+  {
+    include_archived: z.boolean().optional().default(false),
+  },
+  async ({ include_archived }) => {
+    const data = await client.requestJson(`/api/v1/groups${buildQuery({ include_archived })}`);
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_create_group",
+  "创建新的项目组（如 Wanyou、Daily）。",
+  {
+    name: z.string().min(1).max(80).describe("项目组名称，中英或拼音均可"),
+    description: z.string().max(500).optional(),
+    color: z.string().max(32).optional(),
+    actor: z.string().optional().describe("操作者标识，例如 codex / gemini / claude"),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/groups", {
+      method: "POST",
+      body: { ...args, actor: args.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+// 3. Projects & Decisions
+server.tool(
+  "desk_create_project",
+  "在指定项目组下创建项目，建议填写简短 brief 供其他 AI 快速理解项目背景。",
+  {
+    group_id: z.string().min(1),
+    name: z.string().min(1).max(120),
+    status: ProjectStatusSchema.optional(),
+    brief: z.string().max(2000).optional().describe("项目全局简报：目标、现状、关键约束"),
+    repo_url: z.string().nullable().optional(),
+    workspace_path: z.string().nullable().optional(),
+    actor: z.string().optional(),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/projects", {
+      method: "POST",
+      body: { ...args, actor: args.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_update_project",
+  "更新项目状态、简报（brief）、仓库地址等。",
+  {
+    id: z.string().min(1),
+    name: z.string().min(1).max(120).optional(),
+    status: ProjectStatusSchema.optional(),
+    brief: z.string().max(2000).optional(),
+    repo_url: z.string().nullable().optional(),
+    workspace_path: z.string().nullable().optional(),
+    actor: z.string().optional(),
+  },
+  async ({ id, ...rest }) => {
+    const data = await client.requestJson(`/api/v1/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: { ...rest, actor: rest.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_add_decision",
+  "给项目记录一条「已敲定决策」，避免后续其他 AI 重复推翻已确认的方案。",
+  {
+    project_id: z.string().min(1),
+    title: z.string().min(1).max(160).describe("决策标题，简短明确"),
+    decision: z.string().min(1).max(1000).describe("最终拍板的结论"),
+    rationale: z.string().max(2000).optional().describe("简要原因"),
+    decided_by: z.string().optional(),
+    actor: z.string().optional(),
+  },
+  async ({ project_id, ...rest }) => {
+    const data = await client.requestJson(
+      `/api/v1/projects/${encodeURIComponent(project_id)}/decisions`,
+      {
+        method: "POST",
+        body: { ...rest, actor: rest.actor ?? client.defaultActor },
+      }
+    );
+    return okJson(data);
+  }
+);
+
+// 4. Tasks
+server.tool(
+  "desk_list_tasks",
+  "按项目组、项目、状态或主责 AI 查询任务列表。",
+  {
+    group_id: z.string().optional(),
+    project_id: z.string().optional(),
+    status: TaskStatusSchema.optional(),
+    owner_ai: z.string().optional(),
+    include_done: z.boolean().optional().default(false),
+  },
+  async (params) => {
+    const data = await client.requestJson(`/api/v1/tasks${buildQuery(params)}`);
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_create_task",
+  "新建任务。请遵循「骨架外露、长文折叠」原则：title 和 next_action 保持简短一针见血，详细背景放入 detail_notes。",
+  {
+    group_id: z.string().min(1),
+    project_id: z.string().nullable().optional(),
+    title: z.string().min(1).max(160).describe("短标题，动词开头"),
+    status: TaskStatusSchema.optional().default("todo"),
+    priority: TaskPrioritySchema.optional().default("p2"),
+    owner_ai: z.string().nullable().optional().describe("主责 AI，例如 gemini / codex / claude / human"),
+    next_action: z.string().max(300).optional().describe("一句话下一步动作"),
+    blocker: z.string().max(300).optional().describe("一句话当前卡点（如有）"),
+    detail_notes: z.string().max(10000).optional().describe("折叠存放的详细背景或分析"),
+    due_at: z.string().nullable().optional().describe("ISO 日期或时间"),
+    remind_at: z.string().nullable().optional().describe("提醒时间 ISO 字符串"),
+    recurrence_rule: RecurrenceRuleSchema.nullable().optional(),
+    subtasks: z.array(SubtaskSchema).optional(),
+    actor: z.string().optional(),
+    context: z.record(z.unknown()).optional().describe("写入原始 AI 日志的上下文"),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/tasks", {
+      method: "POST",
+      body: { ...args, actor: args.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_update_task",
+  "更新任务状态、主责 AI、下一步、卡点或详细备注。系统会自动记录人类可读日志与原始 AI 日志。",
+  {
+    id: z.string().min(1),
+    status: TaskStatusSchema.optional(),
+    priority: TaskPrioritySchema.optional(),
+    title: z.string().min(1).max(160).optional(),
+    owner_ai: z.string().nullable().optional(),
+    next_action: z.string().max(300).optional(),
+    blocker: z.string().max(300).optional(),
+    detail_notes: z.string().max(10000).optional(),
+    due_at: z.string().nullable().optional(),
+    remind_at: z.string().nullable().optional(),
+    recurrence_rule: RecurrenceRuleSchema.nullable().optional(),
+    subtasks: z.array(SubtaskSchema).optional(),
+    summary: z.string().max(300).optional().describe("一句话变动摘要（写入可读日志）"),
+    actor: z.string().optional(),
+    context: z.record(z.unknown()).optional(),
+  },
+  async ({ id, ...rest }) => {
+    const data = await client.requestJson(`/api/v1/tasks/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: { ...rest, actor: rest.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+// 5. Minimal Schedule & Workday Calendar
+server.tool(
+  "desk_get_calendar",
+  "查询指定日期区间的工作日判定（含中国法定节假日、调休与手动请假覆盖）及日程事件。",
+  {
+    start: z.string().optional().describe("开始日期 YYYY-MM-DD"),
+    end: z.string().optional().describe("结束日期 YYYY-MM-DD"),
+  },
+  async (params) => {
+    const data = await client.requestJson(`/api/v1/calendar/days${buildQuery(params)}`);
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_set_day_override",
+  "手动覆盖某一天的工作日状态，例如把考试请假日标记为 leave。",
+  {
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    day_type: OverrideDayTypeSchema,
+    note: z.string().max(200).optional().describe("简短备注，例如：考试请假"),
+    actor: z.string().optional(),
+  },
+  async ({ date, ...rest }) => {
+    const data = await client.requestJson(
+      `/api/v1/calendar/overrides/${encodeURIComponent(date)}`,
+      {
+        method: "PUT",
+        body: { ...rest, actor: rest.actor ?? client.defaultActor },
+      }
+    );
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_create_event",
+  "新增确定时间点的日程事件（会议、考试等）。",
+  {
+    title: z.string().min(1).max(160),
+    event_type: EventTypeSchema.optional().default("meeting"),
+    start_at: z.string().min(1).describe("ISO 时间，例如 2026-12-30T14:00:00+08:00"),
+    end_at: z.string().nullable().optional(),
+    group_id: z.string().nullable().optional(),
+    project_id: z.string().nullable().optional(),
+    notes: z.string().max(2000).optional(),
+    remind_at: z.string().nullable().optional(),
+    actor: z.string().optional(),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/schedule/events", {
+      method: "POST",
+      body: { ...args, actor: args.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+// 6. Dual-layer logs
+server.tool(
+  "desk_get_logs",
+  "查询双层日志：layer='readable' 返回人类可读摘要；layer='ai' 返回含完整 before/after JSON 与 context 的原始日志。",
+  {
+    layer: z.enum(["readable", "ai"]).optional().default("readable"),
+    group_id: z.string().optional(),
+    project_id: z.string().optional(),
+    entity_id: z.string().optional(),
+    limit: z.number().int().min(1).max(200).optional().default(30),
+  },
+  async ({ layer, ...params }) => {
+    const data = await client.requestJson(`/api/v1/logs/${layer}${buildQuery(params)}`);
+    return okJson(data);
+  }
+);
+
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error("Project Desk MCP Server failed to start:", err);
+  process.exit(1);
+});

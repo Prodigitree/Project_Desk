@@ -4,21 +4,80 @@
 
 让不同的 AI（Antigravity、Codex、Claude、网页端 AI 等）在不同设备、不同会话里，都能通过统一的云端结构化数据与标准 MCP 端口，快速同步**整个项目上下文**与**日常事务**。
 
-## 核心特点
+## 目录结构（Phase 1 已落地）
 
-- **三级清晰结构**：`项目组 (Group)`（如 `Wanyou`、`Daily`）→ `项目 (Project)`（内置简报 + 已定决策表）→ `任务 (Task)`（完整 To-Do 能力）。
-- **骨架外露、长文折叠**：纯中文界面，内容中英/拼音自由；主视图只展示短标题、状态、主责 AI 与一句话卡点/下一步。
-- **双层日志**：**可读日志**（给人扫一眼看核心变动）+ **原始 AI 日志**（完整 Diff 与上下文，专供 AI 溯源）。
-- **极简日程与工作日**：只记录确定时间点事件（会议、考试），自动识别中国法定节假日与调休，支持手动覆盖为「请假/非工作日」。
-- **防轰炸提醒路由**：支持仅当前活跃设备提醒或指定主力设备提醒，一端处理全端消音，醒来不堆过期弹窗。
-- **低成本、高稳定性**：Cloudflare（Pages + Workers + D1 + Durable Objects），全量同步、离线只读、直通写入；GitHub Private 仓库 Actions 构建 + Cloudflare 代理加速国内端内更新。
+```text
+.
+├── apps/
+│   └── api/                # Cloudflare Workers + D1 + Hono REST API
+│       ├── migrations/     # 0001_init.sql（三级模型 + 双层日志 + 日程/提醒）
+│       └── src/            # 路由、D1 工具与集成测试
+├── packages/
+│   ├── shared/             # @project-desk/shared（Zod Schema + 中国工作日/调休引擎）
+│   └── mcp-server/         # @project-desk/mcp-server（标准 stdio MCP Server）
+└── docs/
+    └── architecture.md     # v4 架构与需求定稿规格书
+```
+
+## 快速开始（本地开发与验证）
+
+```powershell
+# 1. 安装依赖
+npm install
+
+# 2. 构建 shared 与 mcp-server
+npm run build
+
+# 3. 类型检查与测试（无需 Wrangler 登录，API 测试内置内存 SQLite）
+npm run typecheck
+npm test
+
+# 4. 本地初始化 D1 并启动 API（默认 http://127.0.0.1:8787）
+npm --workspace @project-desk/api run db:migrate:local
+npm run dev:api
+```
+
+## 接入 MCP Server（Antigravity / Codex / Claude 等）
+
+构建完成后（`npm run build`），在任意支持 stdio MCP 的客户端里添加：
+
+```json
+{
+  "mcpServers": {
+    "project-desk": {
+      "command": "node",
+      "args": ["D:/AI_Daily/06 Project Desk/packages/mcp-server/dist/index.js"],
+      "env": {
+        "PROJECT_DESK_API_URL": "http://127.0.0.1:8787",
+        "PROJECT_DESK_API_TOKEN": "",
+        "PROJECT_DESK_ACTOR": "gemini"
+      }
+    }
+  }
+}
+```
+
+> 部署到 Cloudflare 后，把 `PROJECT_DESK_API_URL` 换成你的 Workers 地址，并填入 `API_TOKEN`。
+
+## 部署到 Cloudflare Workers + D1
+
+```powershell
+cd apps/api
+npx wrangler login
+npx wrangler d1 create project-desk-db
+# 把返回的 database_id 填回 apps/api/wrangler.toml
+npx wrangler d1 migrations apply project-desk-db --remote
+# 配置生产密钥，并把 wrangler.toml 中 DEV_ALLOW_NO_AUTH 改为 "false"
+npx wrangler secret put API_TOKEN
+npx wrangler deploy
+```
 
 ## 路线图
 
-- **Phase 1**：Cloudflare 云端数据底座 + 双层日志 + 工作日历 + Project Desk MCP & REST API
-- **Phase 2**：Web / PWA 主应用（项目组筛选看板 + 完整日常 To-Do + 提醒路由）
-- **Phase 3**：Tauri v2 跨端客户端（Windows / macOS / Android）+ GitHub Actions 自动构建 + 国内加速端内更新
-- **Phase 4（按需扩展）**：桌面小组件、飞书工具人 API、微信「AI 工具人好友」、极简 JSON 备份导出
+- [x] **Phase 1**：Cloudflare 云端数据底座 + 双层日志 + 工作日历（含手动请假覆盖）+ Project Desk MCP & REST API
+- [ ] **Phase 2**：Web / PWA 主应用（项目组筛选看板 + 完整日常 To-Do + 提醒路由）
+- [ ] **Phase 3**：Tauri v2 跨端客户端（Windows / macOS / Android）+ GitHub Actions 自动构建 + 国内加速端内更新
+- [ ] **Phase 4（按需扩展）**：桌面小组件、飞书工具人 API、微信「AI 工具人好友」、极简 JSON 备份导出
 
 ## 文档
 
