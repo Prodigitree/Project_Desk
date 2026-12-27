@@ -1,0 +1,265 @@
+import type {
+  AiLog,
+  AppSettings,
+  PendingRemindersResponse,
+  ProjectGroup,
+  ReadableLog,
+  ScheduleEvent,
+  SnapshotResponse,
+  Task,
+} from "./types";
+import type {
+  EventType,
+  OverrideDayType,
+  Project,
+  ProjectDecision,
+  ProjectStatus,
+  RecurrenceRule,
+  ReminderAckAction,
+  Subtask,
+  TaskPriority,
+  TaskStatus,
+} from "@project-desk/shared";
+
+export class DeskApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function buildUrl(base: string, path: string): string {
+  const cleanBase = base.trim().replace(/\/+$/, "");
+  return `${cleanBase}${path}`;
+}
+
+export function createApiClient(settings: AppSettings) {
+  const headers = (hasBody = false): Record<string, string> => {
+    const h: Record<string, string> = {};
+    if (settings.apiToken.trim()) {
+      h["Authorization"] = `Bearer ${settings.apiToken.trim()}`;
+    }
+    if (hasBody) {
+      h["Content-Type"] = "application/json";
+    }
+    return h;
+  };
+
+  const reqJson = async <T>(
+    path: string,
+    options: { method?: string; body?: unknown } = {}
+  ): Promise<T> => {
+    const method = options.method ?? "GET";
+    const hasBody = options.body !== undefined;
+    const res = await fetch(buildUrl(settings.apiUrl, path), {
+      method,
+      headers: headers(hasBody),
+      body: hasBody ? JSON.stringify(options.body) : undefined,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new DeskApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    return JSON.parse(text) as T;
+  };
+
+  const reqText = async (path: string): Promise<string> => {
+    const res = await fetch(buildUrl(settings.apiUrl, path), {
+      headers: headers(false),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new DeskApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    return text;
+  };
+
+  return {
+    getSnapshot: (includeDone = true, days = 14) =>
+      reqJson<SnapshotResponse>(
+        `/api/v1/snapshot?include_done=${includeDone}&days=${days}&format=json`
+      ),
+
+    getSnapshotMarkdown: (params: {
+      groupId?: string;
+      projectId?: string;
+      includeDone?: boolean;
+    }) => {
+      const qs = new URLSearchParams({ format: "markdown" });
+      if (params.groupId) qs.set("group_id", params.groupId);
+      if (params.projectId) qs.set("project_id", params.projectId);
+      if (params.includeDone !== undefined) {
+        qs.set("include_done", String(params.includeDone));
+      }
+      return reqText(`/api/v1/snapshot?${qs.toString()}`);
+    },
+
+    createGroup: (input: { name: string; description?: string; color?: string }) =>
+      reqJson<{ group: ProjectGroup }>("/api/v1/groups", {
+        method: "POST",
+        body: { ...input, actor: "human" },
+      }),
+
+    createProject: (input: {
+      group_id: string;
+      name: string;
+      brief?: string;
+      repo_url?: string | null;
+      workspace_path?: string | null;
+      status?: ProjectStatus;
+    }) =>
+      reqJson<{ project: Project }>("/api/v1/projects", {
+        method: "POST",
+        body: { ...input, actor: "human" },
+      }),
+
+    updateProject: (
+      id: string,
+      input: Partial<{
+        name: string;
+        status: ProjectStatus;
+        brief: string;
+        repo_url: string | null;
+        workspace_path: string | null;
+      }>
+    ) =>
+      reqJson<{ project: Project }>(`/api/v1/projects/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: { ...input, actor: "human" },
+      }),
+
+    addDecision: (
+      projectId: string,
+      input: { title: string; decision: string; rationale?: string }
+    ) =>
+      reqJson<{ decision: ProjectDecision }>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/decisions`,
+        {
+          method: "POST",
+          body: { ...input, decided_by: "human", actor: "human" },
+        }
+      ),
+
+    createTask: (input: {
+      group_id: string;
+      project_id?: string | null;
+      title: string;
+      status?: TaskStatus;
+      priority?: TaskPriority;
+      owner_ai?: string | null;
+      next_action?: string;
+      blocker?: string;
+      detail_notes?: string;
+      due_at?: string | null;
+      remind_at?: string | null;
+      recurrence_rule?: RecurrenceRule | null;
+      subtasks?: Subtask[];
+    }) =>
+      reqJson<{ task: Task }>("/api/v1/tasks", {
+        method: "POST",
+        body: { ...input, actor: "human" },
+      }),
+
+    updateTask: (
+      id: string,
+      input: Partial<{
+        group_id: string;
+        project_id: string | null;
+        title: string;
+        status: TaskStatus;
+        priority: TaskPriority;
+        owner_ai: string | null;
+        next_action: string;
+        blocker: string;
+        detail_notes: string;
+        due_at: string | null;
+        remind_at: string | null;
+        recurrence_rule: RecurrenceRule | null;
+        subtasks: Subtask[];
+        summary: string;
+      }>
+    ) =>
+      reqJson<{ task: Task }>(`/api/v1/tasks/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: { ...input, actor: "human" },
+      }),
+
+    deleteTask: (id: string) =>
+      reqJson<{ ok: boolean; id: string }>(
+        `/api/v1/tasks/${encodeURIComponent(id)}?actor=human`,
+        { method: "DELETE" }
+      ),
+
+    setDayOverride: (date: string, day_type: OverrideDayType, note = "") =>
+      reqJson(`/api/v1/calendar/overrides/${encodeURIComponent(date)}`, {
+        method: "PUT",
+        body: { day_type, note, actor: "human" },
+      }),
+
+    deleteDayOverride: (date: string) =>
+      reqJson(`/api/v1/calendar/overrides/${encodeURIComponent(date)}?actor=human`, {
+        method: "DELETE",
+      }),
+
+    createEvent: (input: {
+      title: string;
+      event_type: EventType;
+      start_at: string;
+      notes?: string;
+      remind_at?: string | null;
+    }) =>
+      reqJson<{ event: ScheduleEvent }>("/api/v1/schedule/events", {
+        method: "POST",
+        body: { ...input, actor: "human" },
+      }),
+
+    deleteEvent: (id: string) =>
+      reqJson(`/api/v1/schedule/events/${encodeURIComponent(id)}?actor=human`, {
+        method: "DELETE",
+      }),
+
+    getReadableLogs: (params: { entityId?: string; limit?: number } = {}) => {
+      const qs = new URLSearchParams({ limit: String(params.limit ?? 50) });
+      if (params.entityId) qs.set("entity_id", params.entityId);
+      return reqJson<{ logs: ReadableLog[] }>(`/api/v1/logs/readable?${qs.toString()}`);
+    },
+
+    getAiLogs: (params: { entityId?: string; limit?: number } = {}) => {
+      const qs = new URLSearchParams({ limit: String(params.limit ?? 50) });
+      if (params.entityId) qs.set("entity_id", params.entityId);
+      return reqJson<{ logs: AiLog[] }>(`/api/v1/logs/ai?${qs.toString()}`);
+    },
+
+    heartbeat: () =>
+      reqJson("/api/v1/devices/heartbeat", {
+        method: "POST",
+        body: {
+          device_id: settings.deviceId,
+          device_name: settings.deviceName,
+          platform: "web",
+          routing_mode: settings.routingMode,
+          is_primary: settings.isPrimary,
+        },
+      }),
+
+    getPendingReminders: () =>
+      reqJson<PendingRemindersResponse>(
+        `/api/v1/reminders/pending?device_id=${encodeURIComponent(settings.deviceId)}`
+      ),
+
+    ackReminder: (input: {
+      target_type: "task" | "event";
+      target_id: string;
+      remind_at: string;
+      action: ReminderAckAction;
+      snooze_until?: string | null;
+    }) =>
+      reqJson("/api/v1/reminders/ack", {
+        method: "POST",
+        body: { ...input, device_id: settings.deviceId, actor: "human" },
+      }),
+  };
+}
+
+export type DeskApiClient = ReturnType<typeof createApiClient>;

@@ -1,0 +1,397 @@
+import { useState } from "react";
+import { Check, Copy, FolderPlus, Plus, GitBranch } from "lucide-react";
+import type { ProjectGroup, ProjectWithDecisions } from "../lib/types";
+
+interface ProjectsViewProps {
+  groups: ProjectGroup[];
+  projects: ProjectWithDecisions[];
+  offline: boolean;
+  onCreateGroup: (input: { name: string; description: string; color: string }) => Promise<void>;
+  onCreateProject: (input: {
+    group_id: string;
+    name: string;
+    brief: string;
+    repo_url: string | null;
+  }) => Promise<void>;
+  onAddDecision: (
+    projectId: string,
+    input: { title: string; decision: string; rationale: string }
+  ) => Promise<void>;
+  onCopySnapshot: (projectId?: string, groupId?: string) => Promise<void>;
+}
+
+const COLORS = ["#0ea5e9", "#6366f1", "#10b981", "#f59e0b", "#ef4444", "#64748b"];
+
+export function ProjectsView({
+  groups,
+  projects,
+  offline,
+  onCreateGroup,
+  onCreateProject,
+  onAddDecision,
+  onCopySnapshot,
+}: ProjectsViewProps) {
+  const [showGroupForm, setShowGroupForm] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupDesc, setGroupDesc] = useState("");
+  const [groupColor, setGroupColor] = useState(COLORS[0]);
+
+  const [newProjectGroupId, setNewProjectGroupId] = useState<string | null>(null);
+  const [projName, setProjName] = useState("");
+  const [projBrief, setProjBrief] = useState("");
+  const [projRepo, setProjRepo] = useState("");
+
+  const [decisionProjId, setDecisionProjId] = useState<string | null>(null);
+  const [decTitle, setDecTitle] = useState("");
+  const [decValue, setDecValue] = useState("");
+  const [decRationale, setDecRationale] = useState("");
+
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopy = async (key: string, projectId?: string, groupId?: string) => {
+    await onCopySnapshot(projectId, groupId);
+    setCopiedId(key);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            项目组、项目简报与已定决策
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            每个项目自带上下文快照，可一键复制给任意网页端 AI 秒级同步。
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => handleCopy("all")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            {copiedId === "all" ? (
+              <Check className="h-3.5 w-3.5 text-emerald-500" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            {copiedId === "all" ? "已复制全局快照" : "复制全局 AI 快照"}
+          </button>
+          <button
+            disabled={offline}
+            onClick={() => setShowGroupForm((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-sky-500 dark:text-slate-950"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            新建项目组
+          </button>
+        </div>
+      </div>
+
+      {showGroupForm && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!groupName.trim()) return;
+            await onCreateGroup({
+              name: groupName.trim(),
+              description: groupDesc.trim(),
+              color: groupColor,
+            });
+            setGroupName("");
+            setGroupDesc("");
+            setShowGroupForm(false);
+          }}
+          className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <input
+            value={groupName}
+            onChange={(e) => setGroupName(e.target.value)}
+            placeholder="项目组名称（如 Wanyou / Daily）"
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
+          />
+          <input
+            value={groupDesc}
+            onChange={(e) => setGroupDesc(e.target.value)}
+            placeholder="简短说明（可选）"
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
+          />
+          <div className="flex items-center gap-2">
+            {COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setGroupColor(c)}
+                className={`h-6 w-6 rounded-full transition ${
+                  groupColor === c ? "ring-2 ring-slate-900 ring-offset-2 dark:ring-white" : ""
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGroupForm(false)}
+              className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 dark:text-slate-300"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white dark:bg-sky-500 dark:text-slate-950"
+            >
+              保存
+            </button>
+          </div>
+        </form>
+      )}
+
+      {groups.length === 0 && (
+        <div className="rounded-xl border border-dashed border-slate-300 py-14 text-center text-sm text-slate-500 dark:border-slate-700">
+          还没有项目组，先点击右上角「新建项目组」（例如 Wanyou、Daily）。
+        </div>
+      )}
+
+      {groups.map((g) => {
+        const gProjects = projects.filter((p) => p.group_id === g.id);
+        return (
+          <section key={g.id} className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span
+                  className="h-3 w-3 rounded-full"
+                  style={{ backgroundColor: g.color || "#64748b" }}
+                />
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  {g.name}
+                </h3>
+                {g.description && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {g.description}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleCopy(`g:${g.id}`, undefined, g.id)}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                >
+                  {copiedId === `g:${g.id}` ? (
+                    <Check className="h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  组快照
+                </button>
+                <button
+                  disabled={offline}
+                  onClick={() => setNewProjectGroupId(g.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <Plus className="h-3 w-3" />
+                  新建项目
+                </button>
+              </div>
+            </div>
+
+            {newProjectGroupId === g.id && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!projName.trim()) return;
+                  await onCreateProject({
+                    group_id: g.id,
+                    name: projName.trim(),
+                    brief: projBrief.trim(),
+                    repo_url: projRepo.trim() || null,
+                  });
+                  setProjName("");
+                  setProjBrief("");
+                  setProjRepo("");
+                  setNewProjectGroupId(null);
+                }}
+                className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={projName}
+                    onChange={(e) => setProjName(e.target.value)}
+                    placeholder="项目名称"
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <input
+                    value={projRepo}
+                    onChange={(e) => setProjRepo(e.target.value)}
+                    placeholder="仓库 URL（可选）"
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <textarea
+                  value={projBrief}
+                  onChange={(e) => setProjBrief(e.target.value)}
+                  rows={2}
+                  placeholder="项目简报（一句话现状/目标，供 AI 秒级同步）"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewProjectGroupId(null)}
+                    className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white dark:bg-sky-500 dark:text-slate-950"
+                  >
+                    创建项目
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {gProjects.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {p.name}
+                      </h4>
+                      {p.repo_url && (
+                        <a
+                          href={p.repo_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+                        >
+                          <GitBranch className="h-3 w-3" />
+                          {p.repo_url.replace(/^https?:\/\//, "")}
+                        </a>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => handleCopy(`p:${p.id}`, p.id)}
+                      className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                    >
+                      {copiedId === `p:${p.id}` ? (
+                        <Check className="h-3 w-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedId === `p:${p.id}` ? "已复制" : "AI 快照"}
+                    </button>
+                  </div>
+
+                  {p.brief && (
+                    <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {p.brief}
+                    </p>
+                  )}
+
+                  <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        已定决策 ({p.decisions.length})
+                      </span>
+                      {!offline && (
+                        <button
+                          onClick={() => setDecisionProjId(p.id)}
+                          className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                        >
+                          + 记录决策
+                        </button>
+                      )}
+                    </div>
+
+                    {decisionProjId === p.id && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!decTitle.trim() || !decValue.trim()) return;
+                          await onAddDecision(p.id, {
+                            title: decTitle.trim(),
+                            decision: decValue.trim(),
+                            rationale: decRationale.trim(),
+                          });
+                          setDecTitle("");
+                          setDecValue("");
+                          setDecRationale("");
+                          setDecisionProjId(null);
+                        }}
+                        className="mb-2 space-y-1.5 rounded-lg bg-slate-50 p-2.5 dark:bg-slate-800/60"
+                      >
+                        <input
+                          value={decTitle}
+                          onChange={(e) => setDecTitle(e.target.value)}
+                          placeholder="决策主题"
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <input
+                          value={decValue}
+                          onChange={(e) => setDecValue(e.target.value)}
+                          placeholder="拍板结论"
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <input
+                          value={decRationale}
+                          onChange={(e) => setDecRationale(e.target.value)}
+                          placeholder="简要原因（可选）"
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs outline-none dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <div className="flex justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setDecisionProjId(null)}
+                            className="text-[11px] text-slate-500"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="submit"
+                            className="rounded bg-slate-900 px-2 py-1 text-[11px] text-white dark:bg-sky-500 dark:text-slate-950"
+                          >
+                            保存
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    <ul className="space-y-1.5">
+                      {p.decisions.map((d) => (
+                        <li
+                          key={d.id}
+                          className="rounded bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-slate-800/60"
+                        >
+                          <span className="font-medium text-slate-800 dark:text-slate-200">
+                            {d.title}：
+                          </span>
+                          <span className="text-slate-600 dark:text-slate-300">
+                            {d.decision}
+                          </span>
+                        </li>
+                      ))}
+                      {p.decisions.length === 0 && (
+                        <li className="text-[11px] text-slate-400">暂无已定决策</li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              ))}
+              {gProjects.length === 0 && (
+                <div className="col-span-full rounded-lg border border-dashed border-slate-200 py-6 text-center text-xs text-slate-400 dark:border-slate-800">
+                  此项目组下暂无项目
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}

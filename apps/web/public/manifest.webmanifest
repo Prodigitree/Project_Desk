@@ -1,0 +1,19 @@
+{
+  "name": "Daily: Project Desk",
+  "short_name": "Project Desk",
+  "description": "面向人 + 多 AI 协同的轻量任务与项目同步中枢",
+  "version": "0.2.0",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

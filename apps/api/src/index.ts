@@ -15,7 +15,7 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.1.0" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.2.0" })
   );
 
   // Bearer token auth for all /api/* routes

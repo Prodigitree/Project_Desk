@@ -1,17 +1,18 @@
-# Daily: Project Desk
+# Daily: Project Desk (v0.2.0)
 
 面向 **「人 + 多 AI 协同」** 的轻量任务与项目同步中枢。
 
 让不同的 AI（Antigravity、Codex、Claude、网页端 AI 等）在不同设备、不同会话里，都能通过统一的云端结构化数据与标准 MCP 端口，快速同步**整个项目上下文**与**日常事务**。
 
-## 目录结构（Phase 1 已落地）
+## 目录结构（Phase 1–2 已落地）
 
 ```text
 .
 ├── apps/
-│   └── api/                # Cloudflare Workers + D1 + Hono REST API
-│       ├── migrations/     # 0001_init.sql（三级模型 + 双层日志 + 日程/提醒）
-│       └── src/            # 路由、D1 工具与集成测试
+│   ├── api/                # Cloudflare Workers + D1 + Hono REST API
+│   │   ├── migrations/     # 0001_init.sql（三级模型 + 双层日志 + 日程/提醒）
+│   │   └── src/            # 路由、D1 工具与集成测试
+│   └── web/                # Web / PWA 主应用（React + Vite + Tailwind CSS，纯中文）
 ├── packages/
 │   ├── shared/             # @project-desk/shared（Zod Schema + 中国工作日/调休引擎）
 │   └── mcp-server/         # @project-desk/mcp-server（标准 stdio MCP Server）
@@ -25,16 +26,19 @@
 # 1. 安装依赖
 npm install
 
-# 2. 构建 shared 与 mcp-server
+# 2. 构建 shared / mcp-server / web
 npm run build
 
-# 3. 类型检查与测试（无需 Wrangler 登录，API 测试内置内存 SQLite）
+# 3. 全仓库类型检查与测试
 npm run typecheck
 npm test
 
 # 4. 本地初始化 D1 并启动 API（默认 http://127.0.0.1:8787）
 npm --workspace @project-desk/api run db:migrate:local
 npm run dev:api
+
+# 5. 另开终端启动 Web / PWA 前端（默认 http://127.0.0.1:5173，自动代理 /api）
+npm run dev:web
 ```
 
 ## 接入 MCP Server（Antigravity / Codex / Claude 等）
@@ -57,11 +61,10 @@ npm run dev:api
 }
 ```
 
-> 部署到 Cloudflare 后，把 `PROJECT_DESK_API_URL` 换成你的 Workers 地址，并填入 `API_TOKEN`。
-
-## 部署到 Cloudflare Workers + D1
+## 部署到 Cloudflare（Workers + D1 + Pages）
 
 ```powershell
+# 后端 API
 cd apps/api
 npx wrangler login
 npx wrangler d1 create project-desk-db
@@ -70,12 +73,18 @@ npx wrangler d1 migrations apply project-desk-db --remote
 # 配置生产密钥，并把 wrangler.toml 中 DEV_ALLOW_NO_AUTH 改为 "false"
 npx wrangler secret put API_TOKEN
 npx wrangler deploy
+
+# 前端 Web / PWA（先在根目录运行 npm run build）
+cd ../../apps/web
+npx wrangler pages deploy dist --project-name=project-desk-web
 ```
+
+> iPad / iPhone 使用 Safari 打开部署后的网址，点击「添加到主屏幕」即可作为 PWA 使用，并在右上角「设置」中填写 API 地址与 Token。
 
 ## 路线图
 
-- [x] **Phase 1**：Cloudflare 云端数据底座 + 双层日志 + 工作日历（含手动请假覆盖）+ Project Desk MCP & REST API
-- [ ] **Phase 2**：Web / PWA 主应用（项目组筛选看板 + 完整日常 To-Do + 提醒路由）
+- [x] **Phase 1 (v0.1.0)**：Cloudflare 云端数据底座 + 双层日志 + 工作日历（含手动请假覆盖）+ Project Desk MCP & REST API
+- [x] **Phase 2 (v0.2.0)**：Web / PWA 主应用（项目组筛选看板 + 日常 To-Do + 项目简报/决策与一键复制 AI 快照 + 14 天工作日覆盖 + 双层日志 + 防轰炸提醒路由 + 离线只读缓存）
 - [ ] **Phase 3**：Tauri v2 跨端客户端（Windows / macOS / Android）+ GitHub Actions 自动构建 + 国内加速端内更新
 - [ ] **Phase 4（按需扩展）**：桌面小组件、飞书工具人 API、微信「AI 工具人好友」、极简 JSON 备份导出
 

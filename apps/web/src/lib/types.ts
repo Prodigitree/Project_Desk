@@ -1,0 +1,147 @@
+import type {
+  AiLog,
+  DayInfo,
+  Project,
+  ProjectDecision,
+  ProjectGroup,
+  ReadableLog,
+  ReminderRoutingMode,
+  ScheduleEvent,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from "@project-desk/shared";
+
+export interface ProjectWithDecisions extends Project {
+  decisions: ProjectDecision[];
+}
+
+export interface SnapshotResponse {
+  generated_at: string;
+  scope: {
+    group_id: string | null;
+    project_id: string | null;
+    include_done: boolean;
+  };
+  groups: ProjectGroup[];
+  projects: ProjectWithDecisions[];
+  tasks: Task[];
+  calendar: {
+    start: string;
+    end: string;
+    days: DayInfo[];
+    events: ScheduleEvent[];
+  };
+  recent_logs: ReadableLog[];
+}
+
+export interface PendingReminder {
+  target_type: "task" | "event";
+  id: string;
+  title: string;
+  remind_at: string;
+  due_at?: string | null;
+  start_at?: string;
+  event_type?: string;
+  group_id?: string | null;
+  project_id?: string | null;
+}
+
+export interface PendingRemindersResponse {
+  now: string;
+  target_device_id: string | null;
+  should_notify_this_device: boolean;
+  reminders: PendingReminder[];
+}
+
+export interface AppSettings {
+  apiUrl: string;
+  apiToken: string;
+  deviceId: string;
+  deviceName: string;
+  routingMode: ReminderRoutingMode;
+  isPrimary: boolean;
+  theme: "light" | "dark";
+}
+
+export const STATUS_META: Record<
+  TaskStatus,
+  { label: string; dot: string; badge: string }
+> = {
+  inbox: {
+    label: "收集箱",
+    dot: "bg-slate-400",
+    badge: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  },
+  todo: {
+    label: "待办",
+    dot: "bg-sky-500",
+    badge: "bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300",
+  },
+  in_progress: {
+    label: "进行中",
+    dot: "bg-indigo-500",
+    badge: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300",
+  },
+  blocked: {
+    label: "已阻塞",
+    dot: "bg-rose-500",
+    badge: "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300",
+  },
+  review: {
+    label: "待验收",
+    dot: "bg-amber-500",
+    badge: "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300",
+  },
+  done: {
+    label: "已完成",
+    dot: "bg-emerald-500",
+    badge: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300",
+  },
+};
+
+export const KANBAN_COLUMNS: TaskStatus[] = [
+  "todo",
+  "in_progress",
+  "blocked",
+  "review",
+  "done",
+];
+
+export const PRIORITY_META: Record<
+  TaskPriority,
+  { label: string; badge: string }
+> = {
+  p0: {
+    label: "P0 紧急",
+    badge: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
+  },
+  p1: {
+    label: "P1 高",
+    badge: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+  },
+  p2: {
+    label: "P2 中",
+    badge: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+  },
+  p3: {
+    label: "P3 低",
+    badge: "bg-slate-50 text-slate-500 dark:bg-slate-900 dark:text-slate-400",
+  },
+};
+
+export const RECURRENCE_LABELS: Record<string, string> = {
+  daily: "每日",
+  weekly: "每周",
+  monthly: "每月",
+  workdays: "仅工作日",
+};
+
+export const EVENT_TYPE_LABELS: Record<string, string> = {
+  meeting: "会议",
+  exam: "考试",
+  milestone: "节点",
+  other: "日程",
+};
+
+export type { AiLog, ReadableLog, DayInfo, ProjectGroup, Task, ScheduleEvent };
