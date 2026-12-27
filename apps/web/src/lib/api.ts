@@ -148,6 +148,7 @@ export function createApiClient(settings: AppSettings) {
     createTask: (input: {
       group_id: string;
       project_id?: string | null;
+      parent_id?: string | null;
       title: string;
       status?: TaskStatus;
       priority?: TaskPriority;
@@ -170,6 +171,7 @@ export function createApiClient(settings: AppSettings) {
       input: Partial<{
         group_id: string;
         project_id: string | null;
+        parent_id: string | null;
         title: string;
         status: TaskStatus;
         priority: TaskPriority;

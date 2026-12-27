@@ -19,7 +19,7 @@ import { createApiClient } from "../lib/api";
 import { clearCachedSnapshot } from "../lib/storage";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.7.0";
+const CURRENT_VERSION = "0.8.0";
 
 type SettingsTab =
   | "connection"

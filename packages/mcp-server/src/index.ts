@@ -33,7 +33,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.7.0",
+  version: "0.8.0",
 });
 
 // 1. Fast Global Snapshot
@@ -178,6 +178,7 @@ server.tool(
   {
     group_id: z.string().min(1),
     project_id: z.string().nullable().optional(),
+    parent_id: z.string().nullable().optional().describe("父任务 ID，用于构建多层任务树"),
     title: z.string().min(1).max(160).describe("短标题，动词开头"),
     status: TaskStatusSchema.optional().default("todo"),
     priority: TaskPrioritySchema.optional().default("p2"),
@@ -206,6 +207,7 @@ server.tool(
   "更新任务状态、主责 AI、下一步、卡点或详细备注。系统会自动记录人类可读日志与原始 AI 日志。",
   {
     id: z.string().min(1),
+    parent_id: z.string().nullable().optional().describe("父任务 ID"),
     status: TaskStatusSchema.optional(),
     priority: TaskPrioritySchema.optional(),
     title: z.string().min(1).max(160).optional(),

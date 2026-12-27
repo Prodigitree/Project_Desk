@@ -47,6 +47,7 @@ const MCP_TOOLS = [
       properties: {
         group_id: { type: "string" },
         project_id: { type: "string" },
+        parent_id: { type: "string", description: "父任务 ID，用于构建多层任务树" },
         title: { type: "string" },
         status: { type: "string", enum: ["inbox", "todo", "in_progress", "blocked", "review", "done"] },
         priority: { type: "string", enum: ["p0", "p1", "p2", "p3"] },
@@ -68,6 +69,7 @@ const MCP_TOOLS = [
       required: ["id"],
       properties: {
         id: { type: "string" },
+        parent_id: { type: "string" },
         status: { type: "string", enum: ["inbox", "todo", "in_progress", "blocked", "review", "done"] },
         priority: { type: "string", enum: ["p0", "p1", "p2", "p3"] },
         title: { type: "string" },

@@ -183,6 +183,7 @@ export function App() {
   const handleCreateTask = async (input: {
     group_id: string;
     project_id?: string | null;
+    parent_id?: string | null;
     title: string;
     status?: TaskStatus;
     priority?: TaskPriority;
@@ -272,7 +273,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.7.0</span>
+                <span>v0.8.0</span>
                 {todayInfo && (
                   <span
                     className={`rounded px-1.5 font-medium ${

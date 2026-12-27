@@ -62,6 +62,7 @@ describe("Project Desk API integration", () => {
     resolve(import.meta.dirname, "../migrations/0001_init.sql"),
     resolve(import.meta.dirname, "../migrations/0002_memories.sql"),
     resolve(import.meta.dirname, "../migrations/0003_webhook_state.sql"),
+    resolve(import.meta.dirname, "../migrations/0004_task_hierarchy.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -368,7 +369,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.7.0");
+    assert.equal(dump.version, "0.8.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -606,5 +607,37 @@ describe("Project Desk API integration", () => {
     });
     assert.equal(nodes.length, 1);
     assert.equal(nodes[0].children?.[0].content, "收到，马上同步");
+  });
+
+  it("supports 3-level parent_id task hierarchy and indented markdown snapshot", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const gRes = await app.request(
+      "/api/v1/groups",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Daily" }) },
+      env
+    );
+    const { group } = (await gRes.json()) as any;
+
+    const postTask = async (body: Record<string, unknown>) => {
+      const r = await app.request(
+        "/api/v1/tasks",
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ group_id: group.id, ...body }) },
+        env
+      );
+      return ((await r.json()) as any).task;
+    };
+
+    const root = await postTask({ title: "A. 采购与资金" });
+    const mid = await postTask({ title: "A1. 资金盘面", parent_id: root.id });
+    const leaf = await postTask({ title: "算清当前余额", parent_id: mid.id });
+    assert.equal(leaf.parent_id, mid.id);
+
+    const md = await (await app.request("/api/v1/snapshot?format=markdown", {}, env)).text();
+    assert.match(md, /- \[todo\] A\. 采购与资金\n  - \[todo\] A1\. 资金盘面\n    - \[todo\] 算清当前余额/);
   });
 });

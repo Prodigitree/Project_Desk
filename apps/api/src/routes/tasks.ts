@@ -90,15 +90,16 @@ tasksRouter.post("/", async (c) => {
 
   await c.env.DB.prepare(
     `INSERT INTO tasks (
-       id, group_id, project_id, title, status, priority, owner_ai,
+       id, group_id, project_id, parent_id, title, status, priority, owner_ai,
        next_action, blocker, detail_notes, due_at, remind_at, recurrence_rule,
        subtasks_json, sort_order, completed_at, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
       input.group_id,
       input.project_id ?? null,
+      input.parent_id ?? null,
       input.title,
       status,
       input.priority ?? "p2",
@@ -165,9 +166,14 @@ tasksRouter.patch("/:id", async (c) => {
     completedAt = null;
   }
 
+  const nextParentId = input.parent_id !== undefined ? input.parent_id : before.parent_id;
+  if (nextParentId === id) {
+    return c.json({ error: "Task cannot be its own parent" }, 400);
+  }
+
   await c.env.DB.prepare(
     `UPDATE tasks SET
-       group_id = ?, project_id = ?, title = ?, status = ?, priority = ?, owner_ai = ?,
+       group_id = ?, project_id = ?, parent_id = ?, title = ?, status = ?, priority = ?, owner_ai = ?,
        next_action = ?, blocker = ?, detail_notes = ?, due_at = ?, remind_at = ?,
        recurrence_rule = ?, subtasks_json = ?, sort_order = ?, completed_at = ?, updated_at = ?
      WHERE id = ?`
@@ -175,6 +181,7 @@ tasksRouter.patch("/:id", async (c) => {
     .bind(
       input.group_id ?? before.group_id,
       input.project_id !== undefined ? input.project_id : before.project_id,
+      nextParentId ?? null,
       input.title ?? before.title,
       nextStatus,
       input.priority ?? before.priority,

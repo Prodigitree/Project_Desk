@@ -146,6 +146,7 @@ export function mapTaskRow(row: Record<string, unknown>): Task {
     id: String(row.id),
     group_id: String(row.group_id),
     project_id: row.project_id ? String(row.project_id) : null,
+    parent_id: row.parent_id ? String(row.parent_id) : null,
     title: String(row.title),
     status: row.status as Task["status"],
     priority: row.priority as Task["priority"],

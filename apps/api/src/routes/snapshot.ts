@@ -184,12 +184,25 @@ snapshotRouter.get("/", async (c) => {
 
     lines.push("");
     lines.push(`## 任务 (${tasks.length})`);
+    const byParent = new Map<string | null, typeof tasks>();
+    const taskIdSet = new Set(tasks.map((t) => t.id));
     for (const t of tasks) {
-      const owner = t.owner_ai ? ` @${t.owner_ai}` : "";
-      const next = t.next_action ? ` | 下一步: ${t.next_action}` : "";
-      const block = t.blocker ? ` | 卡点: ${t.blocker}` : "";
-      lines.push(`- [${t.status}] ${t.title}${owner}${next}${block}`);
+      const key = t.parent_id && taskIdSet.has(t.parent_id) ? t.parent_id : null;
+      const list = byParent.get(key) ?? [];
+      list.push(t);
+      byParent.set(key, list);
     }
+    const renderTaskTree = (parentId: string | null, depth: number) => {
+      for (const t of byParent.get(parentId) ?? []) {
+        const indent = "  ".repeat(depth);
+        const owner = t.owner_ai ? ` @${t.owner_ai}` : "";
+        const next = t.next_action ? ` | 下一步: ${t.next_action}` : "";
+        const block = t.blocker ? ` | 卡点: ${t.blocker}` : "";
+        lines.push(`${indent}- [${t.status}] ${t.title}${owner}${next}${block}`);
+        renderTaskTree(t.id, depth + 1);
+      }
+    };
+    renderTaskTree(null, 0);
 
     lines.push("");
     lines.push(`## 近期工作日与日程 (${start} ~ ${end})`);

@@ -136,6 +136,7 @@ export const TaskSchema = z.object({
   id: z.string(),
   group_id: z.string(),
   project_id: z.string().nullable().default(null),
+  parent_id: z.string().nullable().default(null),
   title: z.string(),
   status: TaskStatusSchema.default("todo"),
   priority: TaskPrioritySchema.default("p2"),
@@ -284,6 +285,7 @@ export const CreateDecisionInputSchema = z.object({
 export const CreateTaskInputSchema = z.object({
   group_id: z.string().min(1),
   project_id: z.string().min(1).nullable().optional(),
+  parent_id: z.string().min(1).nullable().optional(),
   title: z.string().min(1).max(160),
   status: TaskStatusSchema.optional(),
   priority: TaskPrioritySchema.optional(),
@@ -302,6 +304,7 @@ export const CreateTaskInputSchema = z.object({
 export const UpdateTaskInputSchema = z.object({
   group_id: z.string().min(1).optional(),
   project_id: z.string().min(1).nullable().optional(),
+  parent_id: z.string().min(1).nullable().optional(),
   title: z.string().min(1).max(160).optional(),
   status: TaskStatusSchema.optional(),
   priority: TaskPrioritySchema.optional(),
