@@ -1,4 +1,4 @@
-# Daily: Project Desk (v0.4.2)
+# Daily: Project Desk (v0.5.0)
 
 面向 **「人 + 多 AI 协同」** 的轻量任务与项目同步中枢。
 
@@ -64,6 +64,13 @@ npm run dev:web
 ```
 
 > `PROJECT_DESK_ACTOR` 建议按实际调用端区分填写（例如 `antigravity`、`gemini`、`codex`、`claude`），避免混淆不同端的操作记录。
+
+### 在线远程 MCP（供云端 Agent / 微信 / 飞书等 24/7 接入）
+
+- **Endpoint**：`POST https://project-desk-api.prodigitree.workers.dev/mcp`
+- **鉴权**：`Authorization: Bearer <API_TOKEN>`
+- **协议**：Streamable HTTP JSON-RPC 2.0（支持 `initialize`、`tools/list`、`tools/call`）
+- **内置工具**：全局快照（含共享记忆）、任务读写、跨 AI 共享记忆读写、微信/飞书嵌套聊天记录入库、工作日历与手动覆盖、双层日志查询。
 
 ## 部署到 Cloudflare（Workers + D1 + Pages）
 

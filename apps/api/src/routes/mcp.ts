@@ -1,0 +1,352 @@
+import { Hono } from "hono";
+import type { Env } from "../db.ts";
+
+interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+const MCP_TOOLS = [
+  {
+    name: "desk_get_snapshot",
+    description:
+      "一次抓取项目组、项目（简报与决策）、任务、共享记忆、近期工作日与日程、最近可读日志，用于 AI 秒级同步全局上下文。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        include_done: { type: "boolean", default: false },
+        days: { type: "number", default: 14 },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+    },
+  },
+  {
+    name: "desk_list_tasks",
+    description: "按项目组、项目、状态或主责 AI 查询任务列表。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        status: { type: "string", enum: ["inbox", "todo", "in_progress", "blocked", "review", "done"] },
+        owner_ai: { type: "string" },
+        include_done: { type: "boolean", default: false },
+      },
+    },
+  },
+  {
+    name: "desk_create_task",
+    description: "新建任务。骨架外露：title 与 next_action 保持简短，长内容放 detail_notes。",
+    inputSchema: {
+      type: "object",
+      required: ["group_id", "title"],
+      properties: {
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        title: { type: "string" },
+        status: { type: "string", enum: ["inbox", "todo", "in_progress", "blocked", "review", "done"] },
+        priority: { type: "string", enum: ["p0", "p1", "p2", "p3"] },
+        owner_ai: { type: "string", description: "antigravity / gemini / codex / claude / human" },
+        next_action: { type: "string" },
+        blocker: { type: "string" },
+        detail_notes: { type: "string" },
+        due_at: { type: "string" },
+        remind_at: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_update_task",
+    description: "更新任务状态、主责 AI、下一步或卡点。",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        status: { type: "string", enum: ["inbox", "todo", "in_progress", "blocked", "review", "done"] },
+        priority: { type: "string", enum: ["p0", "p1", "p2", "p3"] },
+        title: { type: "string" },
+        owner_ai: { type: "string" },
+        next_action: { type: "string" },
+        blocker: { type: "string" },
+        detail_notes: { type: "string" },
+        summary: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_list_memories",
+    description: "查询跨 AI 共享记忆（global / group / project）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["global", "group", "project"] },
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        category: { type: "string", enum: ["preference", "constraint", "fact", "pitfall", "context"] },
+        q: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_save_memory",
+    description: "写入一条跨 AI 共享记忆（偏好、约束、事实、踩坑或上下文）。",
+    inputSchema: {
+      type: "object",
+      required: ["title", "content"],
+      properties: {
+        scope: { type: "string", enum: ["global", "group", "project"], default: "global" },
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        category: { type: "string", enum: ["preference", "constraint", "fact", "pitfall", "context"], default: "context" },
+        title: { type: "string" },
+        content: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_ingest_chat",
+    description: "接收微信 / 飞书合并转发（支持任意层嵌套）聊天记录，自动拆解入库收集箱。",
+    inputSchema: {
+      type: "object",
+      required: ["source", "group_id"],
+      properties: {
+        source: { type: "string", enum: ["wechat", "feishu", "other"] },
+        group_id: { type: "string" },
+        project_id: { type: "string" },
+        title: { type: "string" },
+        owner_ai: { type: "string" },
+        messages: { type: "array", items: { type: "object" } },
+        raw_text: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_get_calendar",
+    description: "查询工作日历（法定节假日、调休与手动请假覆盖）及日程事件。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        start: { type: "string" },
+        end: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_set_day_override",
+    description: "手动覆盖某一天的工作日状态（例如标记考试请假为 leave）。",
+    inputSchema: {
+      type: "object",
+      required: ["date", "day_type"],
+      properties: {
+        date: { type: "string" },
+        day_type: { type: "string", enum: ["leave", "workday", "holiday", "rest"] },
+        note: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_get_logs",
+    description: "查询双层日志（readable 或 ai）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        layer: { type: "string", enum: ["readable", "ai"], default: "readable" },
+        entity_id: { type: "string" },
+        limit: { type: "number", default: 30 },
+      },
+    },
+  },
+] as const;
+
+function buildQs(params: Record<string, unknown>, keys: string[]): string {
+  const qs = new URLSearchParams();
+  for (const k of keys) {
+    const v = params[k];
+    if (v !== undefined && v !== null && v !== "") {
+      qs.set(k, String(v));
+    }
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : "";
+}
+
+export function createMcpRouter(appRef: {
+  request: (
+    input: RequestInfo | URL,
+    requestInit?: RequestInit,
+    Env?: Env
+  ) => Response | Promise<Response>;
+}) {
+  const mcpRouter = new Hono<{ Bindings: Env }>();
+
+  mcpRouter.get("/", (c) =>
+    c.json({
+      ok: true,
+      name: "project-desk-online-mcp",
+      version: "0.5.0",
+      protocol: "streamable-http-jsonrpc",
+      tools_count: MCP_TOOLS.length,
+    })
+  );
+
+  mcpRouter.post("/", async (c) => {
+    const rpc = (await c.req.json().catch(() => null)) as JsonRpcRequest | null;
+    if (!rpc || rpc.jsonrpc !== "2.0" || !rpc.method) {
+      return c.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } },
+        400
+      );
+    }
+
+    const id = rpc.id ?? null;
+
+    if (rpc.method === "initialize") {
+      return c.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.5.0" },
+        },
+      });
+    }
+
+    if (rpc.method === "notifications/initialized" || rpc.method === "ping") {
+      return c.json({ jsonrpc: "2.0", id, result: {} });
+    }
+
+    if (rpc.method === "tools/list") {
+      return c.json({
+        jsonrpc: "2.0",
+        id,
+        result: { tools: MCP_TOOLS },
+      });
+    }
+
+    if (rpc.method === "tools/call") {
+      const name = String(rpc.params?.name ?? "");
+      const args = (rpc.params?.arguments ?? {}) as Record<string, unknown>;
+      const authHeader = c.req.header("authorization") ?? "";
+
+      const callInternal = async (
+        path: string,
+        method = "GET",
+        body?: unknown
+      ): Promise<Response> => {
+        const headers: Record<string, string> = {};
+        if (authHeader) headers["Authorization"] = authHeader;
+        if (body !== undefined) headers["Content-Type"] = "application/json";
+        return appRef.request(`https://internal.local${path}`, {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }, c.env);
+      };
+
+      try {
+        let res: Response;
+        switch (name) {
+          case "desk_get_snapshot":
+            res = await callInternal(
+              `/api/v1/snapshot${buildQs({ format: "markdown", ...args }, ["group_id", "project_id", "include_done", "days", "format"])}`
+            );
+            break;
+          case "desk_list_tasks":
+            res = await callInternal(
+              `/api/v1/tasks${buildQs(args, ["group_id", "project_id", "status", "owner_ai", "include_done"])}`
+            );
+            break;
+          case "desk_create_task":
+            res = await callInternal("/api/v1/tasks", "POST", args);
+            break;
+          case "desk_update_task": {
+            const { id: taskId, ...rest } = args;
+            res = await callInternal(
+              `/api/v1/tasks/${encodeURIComponent(String(taskId))}`,
+              "PATCH",
+              rest
+            );
+            break;
+          }
+          case "desk_list_memories":
+            res = await callInternal(
+              `/api/v1/memories${buildQs(args, ["scope", "group_id", "project_id", "category", "q"])}`
+            );
+            break;
+          case "desk_save_memory":
+            res = await callInternal("/api/v1/memories", "POST", args);
+            break;
+          case "desk_ingest_chat":
+            res = await callInternal("/api/v1/ingest/chat", "POST", args);
+            break;
+          case "desk_get_calendar":
+            res = await callInternal(
+              `/api/v1/calendar/days${buildQs(args, ["start", "end"])}`
+            );
+            break;
+          case "desk_set_day_override": {
+            const { date, ...rest } = args;
+            res = await callInternal(
+              `/api/v1/calendar/overrides/${encodeURIComponent(String(date))}`,
+              "PUT",
+              rest
+            );
+            break;
+          }
+          case "desk_get_logs": {
+            const layer = args.layer === "ai" ? "ai" : "readable";
+            res = await callInternal(
+              `/api/v1/logs/${layer}${buildQs(args, ["entity_id", "limit"])}`
+            );
+            break;
+          }
+          default:
+            return c.json({
+              jsonrpc: "2.0",
+              id,
+              error: { code: -32601, message: `Unknown tool: ${name}` },
+            });
+        }
+
+        const text = await res.text();
+        return c.json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text }],
+            isError: !res.ok,
+          },
+        });
+      } catch (err) {
+        return c.json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+            isError: true,
+          },
+        });
+      }
+    }
+
+    return c.json({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: `Method not found: ${rpc.method}` },
+    });
+  });
+
+  return mcpRouter;
+}

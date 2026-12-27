@@ -69,6 +69,7 @@ export const LogEntityTypeSchema = z.enum([
   "event",
   "calendar_override",
   "reminder",
+  "memory",
 ]);
 export type LogEntityType = z.infer<typeof LogEntityTypeSchema>;
 
@@ -354,6 +355,56 @@ export const ReminderAckInputSchema = z.object({
   action: ReminderAckActionSchema,
   snooze_until: z.string().nullable().optional(),
   device_id: z.string().min(1).max(100),
+  ...LogMetaFields,
+});
+
+export const MemoryScopeSchema = z.enum(["global", "group", "project"]);
+export type MemoryScope = z.infer<typeof MemoryScopeSchema>;
+
+export const MemoryCategorySchema = z.enum([
+  "preference",
+  "constraint",
+  "fact",
+  "pitfall",
+  "context",
+]);
+export type MemoryCategory = z.infer<typeof MemoryCategorySchema>;
+
+export const MemorySchema = z.object({
+  id: z.string(),
+  scope: MemoryScopeSchema.default("global"),
+  group_id: z.string().nullable().default(null),
+  project_id: z.string().nullable().default(null),
+  category: MemoryCategorySchema.default("context"),
+  title: z.string(),
+  content: z.string(),
+  tags: z.array(z.string()).default([]),
+  source_actor: z.string().default("antigravity"),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type Memory = z.infer<typeof MemorySchema>;
+
+export const CreateMemoryInputSchema = z.object({
+  scope: MemoryScopeSchema.optional().default("global"),
+  group_id: z.string().min(1).nullable().optional(),
+  project_id: z.string().min(1).nullable().optional(),
+  category: MemoryCategorySchema.optional().default("context"),
+  title: z.string().min(1).max(160),
+  content: z.string().min(1).max(8000),
+  tags: z.array(z.string().min(1).max(40)).max(20).optional().default([]),
+  source_actor: z.string().min(1).max(64).optional(),
+  ...LogMetaFields,
+});
+
+export const UpdateMemoryInputSchema = z.object({
+  scope: MemoryScopeSchema.optional(),
+  group_id: z.string().min(1).nullable().optional(),
+  project_id: z.string().min(1).nullable().optional(),
+  category: MemoryCategorySchema.optional(),
+  title: z.string().min(1).max(160).optional(),
+  content: z.string().min(1).max(8000).optional(),
+  tags: z.array(z.string().min(1).max(40)).max(20).optional(),
   ...LogMetaFields,
 });
 

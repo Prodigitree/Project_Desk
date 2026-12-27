@@ -10,6 +10,8 @@ import { devicesRouter, remindersRouter } from "./routes/reminders.ts";
 import { snapshotRouter } from "./routes/snapshot.ts";
 import { updatesRouter } from "./routes/updates.ts";
 import { exportRouter, ingestRouter } from "./routes/ingest.ts";
+import { memoriesRouter } from "./routes/memories.ts";
+import { createMcpRouter } from "./routes/mcp.ts";
 
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>();
@@ -17,14 +19,20 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.4.2" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.5.0" })
   );
 
   // Public release update proxy (no API token required)
   app.route("/updates", updatesRouter);
 
-  // Bearer token auth for all /api/* routes
-  app.use("/api/*", async (c, next) => {
+  const authMiddleware = async (
+    c: {
+      env?: Env;
+      req: { header: (name: string) => string | undefined };
+      json: (data: unknown, status?: 401 | 500) => Response;
+    },
+    next: () => Promise<void>
+  ) => {
     const token = c.env?.API_TOKEN;
     const devAllowNoAuth = c.env?.DEV_ALLOW_NO_AUTH === "true";
     if (!token && devAllowNoAuth) {
@@ -38,7 +46,12 @@ export function createApp() {
       return c.json({ error: "Unauthorized" }, 401);
     }
     return next();
-  });
+  };
+
+  // Bearer token auth for all /api/* and online /mcp routes
+  app.use("/api/*", authMiddleware);
+  app.use("/mcp", authMiddleware);
+  app.use("/mcp/*", authMiddleware);
 
   app.route("/api/v1/snapshot", snapshotRouter);
   app.route("/api/v1/groups", groupsRouter);
@@ -52,6 +65,8 @@ export function createApp() {
   app.route("/api/v1/devices", devicesRouter);
   app.route("/api/v1/ingest", ingestRouter);
   app.route("/api/v1/export", exportRouter);
+  app.route("/api/v1/memories", memoriesRouter);
+  app.route("/mcp", createMcpRouter(app));
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {

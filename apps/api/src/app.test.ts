@@ -6,11 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 import { createApp } from "./index.ts";
 import type { Env } from "./db.ts";
 
-function createTestD1(sqlPath: string): D1Database {
+function createTestD1(sqlPaths: string[]): D1Database {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
-  const migrationSql = readFileSync(sqlPath, "utf8");
-  sqlite.exec(migrationSql);
+  for (const sqlPath of sqlPaths) {
+    const migrationSql = readFileSync(sqlPath, "utf8");
+    sqlite.exec(migrationSql);
+  }
 
   const makeStatement = (query: string, params: unknown[] = []) => ({
     bind(...values: unknown[]) {
@@ -55,12 +57,15 @@ function createTestD1(sqlPath: string): D1Database {
 }
 
 describe("Project Desk API integration", () => {
-  const migrationPath = resolve(import.meta.dirname, "../migrations/0001_init.sql");
+  const migrationPaths = [
+    resolve(import.meta.dirname, "../migrations/0001_init.sql"),
+    resolve(import.meta.dirname, "../migrations/0002_memories.sql"),
+  ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
     const app = createApp();
     const env: Env = {
-      DB: createTestD1(migrationPath),
+      DB: createTestD1(migrationPaths),
       API_TOKEN: "secret-123",
       DEV_ALLOW_NO_AUTH: "false",
     };
@@ -82,7 +87,7 @@ describe("Project Desk API integration", () => {
   it("runs full lifecycle: groups, project brief+decision, tasks, dual logs, calendar, snapshot, reminder ack", async () => {
     const app = createApp();
     const env: Env = {
-      DB: createTestD1(migrationPath),
+      DB: createTestD1(migrationPaths),
       DEV_ALLOW_NO_AUTH: "true",
     };
 
@@ -231,7 +236,7 @@ describe("Project Desk API integration", () => {
   it("rewrites release URLs through Cloudflare update proxy", async () => {
     const app = createApp();
     const env: Env = {
-      DB: createTestD1(migrationPath),
+      DB: createTestD1(migrationPaths),
       DEV_ALLOW_NO_AUTH: "true",
       GITHUB_REPO: "Prodigitree/Project_Desk",
     };
@@ -308,7 +313,7 @@ describe("Project Desk API integration", () => {
   it("ingests nested merged chat into inbox and exports full JSON backup", async () => {
     const app = createApp();
     const env: Env = {
-      DB: createTestD1(migrationPath),
+      DB: createTestD1(migrationPaths),
       DEV_ALLOW_NO_AUTH: "true",
     };
 
@@ -361,10 +366,103 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.4.2");
+    assert.equal(dump.version, "0.5.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
     assert.ok(dump.ai_logs.length >= 2);
+  });
+
+  it("supports shared cross-AI memory CRUD, snapshot inclusion, and online remote MCP (/mcp)", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      API_TOKEN: "mcp-secret",
+      DEV_ALLOW_NO_AUTH: "false",
+    };
+
+    const headers = {
+      Authorization: "Bearer mcp-secret",
+      "content-type": "application/json",
+    };
+
+    // Unauthenticated /mcp must be rejected
+    const unauthMcp = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      },
+      env
+    );
+    assert.equal(unauthMcp.status, 401);
+
+    // initialize
+    const initRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+      },
+      env
+    );
+    assert.equal(initRes.status, 200);
+    const initData = (await initRes.json()) as any;
+    assert.equal(initData.result.serverInfo.name, "project-desk-online-mcp");
+
+    // tools/list
+    const listRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      },
+      env
+    );
+    const listData = (await listRes.json()) as any;
+    assert.ok(listData.result.tools.some((t: any) => t.name === "desk_save_memory"));
+    assert.ok(listData.result.tools.some((t: any) => t.name === "desk_ingest_chat"));
+
+    // tools/call -> desk_save_memory
+    const saveRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "desk_save_memory",
+            arguments: {
+              scope: "global",
+              category: "preference",
+              title: "操作者身份区分",
+              content: "antigravity 与 gemini 必须严格区分记录",
+              actor: "antigravity",
+            },
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(saveRes.status, 200);
+    const saveData = (await saveRes.json()) as any;
+    assert.equal(saveData.result.isError, false);
+
+    // snapshot Markdown must include the shared memory
+    const snapRes = await app.request(
+      "/api/v1/snapshot?format=markdown",
+      { headers: { Authorization: "Bearer mcp-secret" } },
+      env
+    );
+    assert.equal(snapRes.status, 200);
+    const md = await snapRes.text();
+    assert.match(md, /共享记忆 \(1\)/);
+    assert.match(md, /操作者身份区分/);
   });
 });

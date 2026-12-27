@@ -4,7 +4,7 @@ import {
   formatDateUtc,
   resolveDateRange,
 } from "@project-desk/shared";
-import { type Env, mapGroupRow, mapTaskRow } from "../db.ts";
+import { type Env, mapGroupRow, mapMemoryRow, mapTaskRow } from "../db.ts";
 
 export const snapshotRouter = new Hono<{ Bindings: Env }>();
 
@@ -129,12 +129,31 @@ snapshotRouter.get("/", async (c) => {
     .bind(...logParams)
     .all();
 
+  // Shared cross-AI memories (global + scoped)
+  const memConds: string[] = [];
+  const memParams: unknown[] = [];
+  if (projectId) {
+    memConds.push("(scope = 'global' OR project_id = ?)");
+    memParams.push(projectId);
+  } else if (groupId) {
+    memConds.push("(scope = 'global' OR group_id = ?)");
+    memParams.push(groupId);
+  }
+  const memWhere = memConds.length > 0 ? `WHERE ${memConds.join(" AND ")}` : "";
+  const { results: memRows } = await c.env.DB.prepare(
+    `SELECT * FROM memories ${memWhere} ORDER BY updated_at DESC LIMIT 30`
+  )
+    .bind(...memParams)
+    .all();
+  const memories = (memRows ?? []).map((r) => mapMemoryRow(r as Record<string, unknown>));
+
   const snapshot = {
     generated_at: new Date().toISOString(),
     scope: { group_id: groupId ?? null, project_id: projectId ?? null, include_done: includeDone },
     groups,
     projects,
     tasks,
+    memories,
     calendar: { start, end, days: calendarDays, events: eventRows ?? [] },
     recent_logs: logRows ?? [],
   };
@@ -181,6 +200,12 @@ snapshotRouter.get("/", async (c) => {
     for (const rawE of eventRows ?? []) {
       const e = rawE as Record<string, unknown>;
       lines.push(`- [${e.event_type}] ${e.start_at} ${e.title}`);
+    }
+
+    lines.push("");
+    lines.push(`## 共享记忆 (${memories.length})`);
+    for (const m of memories) {
+      lines.push(`- [${m.scope}/${m.category}] **${m.title}**：${m.content}`);
     }
 
     lines.push("");

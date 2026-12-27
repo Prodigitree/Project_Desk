@@ -1,4 +1,4 @@
-import type { LogEntityType, Subtask, Task } from "@project-desk/shared";
+import type { LogEntityType, Memory, Subtask, Task } from "@project-desk/shared";
 
 export interface Env {
   DB: D1Database;
@@ -113,6 +113,31 @@ export function mapTaskRow(row: Record<string, unknown>): Task {
     subtasks,
     sort_order: Number(row.sort_order ?? 0),
     completed_at: row.completed_at ? String(row.completed_at) : null,
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export function mapMemoryRow(row: Record<string, unknown>): Memory {
+  let tags: string[] = [];
+  if (typeof row.tags_json === "string" && row.tags_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.tags_json);
+      if (Array.isArray(parsed)) tags = parsed.map(String);
+    } catch {
+      tags = [];
+    }
+  }
+  return {
+    id: String(row.id),
+    scope: row.scope as Memory["scope"],
+    group_id: row.group_id ? String(row.group_id) : null,
+    project_id: row.project_id ? String(row.project_id) : null,
+    category: row.category as Memory["category"],
+    title: String(row.title),
+    content: String(row.content),
+    tags,
+    source_actor: String(row.source_actor ?? "antigravity"),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   };

@@ -4,6 +4,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import {
   EventTypeSchema,
+  MemoryCategorySchema,
+  MemoryScopeSchema,
   OverrideDayTypeSchema,
   ProjectStatusSchema,
   RecurrenceRuleSchema,
@@ -15,7 +17,7 @@ import { buildQuery, ProjectDeskClient } from "./client.js";
 
 const apiUrl = process.env.PROJECT_DESK_API_URL ?? "http://127.0.0.1:8787";
 const apiToken = process.env.PROJECT_DESK_API_TOKEN || undefined;
-const defaultActor = process.env.PROJECT_DESK_ACTOR ?? "mcp-ai";
+const defaultActor = process.env.PROJECT_DESK_ACTOR ?? "antigravity";
 
 const client = new ProjectDeskClient({
   baseUrl: apiUrl,
@@ -31,7 +33,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.4.2",
+  version: "0.5.0",
 });
 
 // 1. Fast Global Snapshot
@@ -299,6 +301,84 @@ server.tool(
   },
   async ({ layer, ...params }) => {
     const data = await client.requestJson(`/api/v1/logs/${layer}${buildQuery(params)}`);
+    return okJson(data);
+  }
+);
+
+// 7. Cross-AI Shared Memory Layer
+server.tool(
+  "desk_list_memories",
+  "查询跨 AI 共享记忆（支持按 scope、group_id、project_id、category 或关键词 q 检索）。",
+  {
+    scope: MemoryScopeSchema.optional(),
+    group_id: z.string().optional(),
+    project_id: z.string().optional(),
+    category: MemoryCategorySchema.optional(),
+    q: z.string().optional(),
+  },
+  async (params) => {
+    const data = await client.requestJson(`/api/v1/memories${buildQuery(params)}`);
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_save_memory",
+  "写入一条跨 AI 共享记忆（偏好、约束、事实、踩坑或上下文），同步给 Antigravity / Gemini / Codex / Claude 等全部 AI。",
+  {
+    scope: MemoryScopeSchema.optional().default("global"),
+    group_id: z.string().nullable().optional(),
+    project_id: z.string().nullable().optional(),
+    category: MemoryCategorySchema.optional().default("context"),
+    title: z.string().min(1).max(160),
+    content: z.string().min(1).max(8000),
+    tags: z.array(z.string()).optional().default([]),
+    actor: z.string().optional(),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/memories", {
+      method: "POST",
+      body: { ...args, source_actor: args.actor ?? client.defaultActor, actor: args.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_delete_memory",
+  "删除一条共享记忆。",
+  {
+    id: z.string().min(1),
+    actor: z.string().optional(),
+  },
+  async ({ id, actor }) => {
+    const data = await client.requestJson(
+      `/api/v1/memories/${encodeURIComponent(id)}?actor=${encodeURIComponent(actor ?? client.defaultActor)}`,
+      { method: "DELETE" }
+    );
+    return okJson(data);
+  }
+);
+
+// 8. External Chat Ingest (WeChat / Feishu merged & nested forwards)
+server.tool(
+  "desk_ingest_chat",
+  "接收微信或飞书的合并转发（含任意层嵌套）聊天记录，自动扁平化并写入收集箱。",
+  {
+    source: z.enum(["wechat", "feishu", "other"]).default("other"),
+    group_id: z.string().min(1),
+    project_id: z.string().nullable().optional(),
+    title: z.string().max(160).optional(),
+    owner_ai: z.string().nullable().optional(),
+    messages: z.array(z.record(z.unknown())).optional(),
+    raw_text: z.string().optional(),
+    actor: z.string().optional(),
+  },
+  async (args) => {
+    const data = await client.requestJson("/api/v1/ingest/chat", {
+      method: "POST",
+      body: { ...args, actor: args.actor ?? client.defaultActor },
+    });
     return okJson(data);
   }
 );
