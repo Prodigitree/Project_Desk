@@ -7,6 +7,7 @@ export interface Env {
   GITHUB_REPO?: string;
   // Feishu bot webhook secrets/vars (optional)
   FEISHU_VERIFICATION_TOKEN?: string;
+  FEISHU_ENCRYPT_KEY?: string;
   FEISHU_APP_ID?: string;
   FEISHU_APP_SECRET?: string;
   FEISHU_DEFAULT_GROUP?: string;

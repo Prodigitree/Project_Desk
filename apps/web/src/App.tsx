@@ -41,6 +41,7 @@ import type {
   TaskStatus,
 } from "@project-desk/shared";
 import { TaskTableView } from "./components/TaskTableView";
+import { formatWeekdayZh, todayYmdInTz } from "./lib/time";
 import { CollabView } from "./components/CollabView";
 import { ProjectsView } from "./components/ProjectsView";
 import { CalendarView } from "./components/CalendarView";
@@ -192,7 +193,9 @@ export function App() {
     };
   }, [api, offline, settings.quietHoursEnabled, settings.quietHoursStart, settings.quietHoursEnd]);
 
-  const todayInfo = snapshot.calendar.days[0];
+  const todayYmd = todayYmdInTz(settings.timeZone);
+  const todayInfo =
+    snapshot.calendar.days.find((d) => d.date === todayYmd) ?? snapshot.calendar.days[0];
 
   const handleSaveSettings = (next: AppSettings) => {
     setSettings(next);
@@ -314,17 +317,27 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.11.0</span>
+                <span>v0.12.0</span>
                 {todayInfo && (
-                  <span
-                    className={`rounded px-1.5 font-medium ${
-                      todayInfo.is_workday
-                        ? "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-                        : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-                    }`}
-                  >
-                    今天 {todayInfo.date.slice(5)} · {todayInfo.label}
-                  </span>
+                  <>
+                    <span className="text-slate-600 dark:text-slate-300">
+                      今天 {todayInfo.date.slice(5)} {formatWeekdayZh(todayInfo.date)}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 font-medium ${
+                        todayInfo.is_workday
+                          ? "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+                          : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                      }`}
+                    >
+                      {todayInfo.is_workday ? "工作日" : "非工作日"}
+                      {todayInfo.label &&
+                      todayInfo.label !== "工作日" &&
+                      todayInfo.label !== "周末"
+                        ? ` · ${todayInfo.label}`
+                        : ""}
+                    </span>
+                  </>
                 )}
               </div>
             </div>

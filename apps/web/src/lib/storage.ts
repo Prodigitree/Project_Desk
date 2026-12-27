@@ -52,6 +52,11 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     collabLlmEndpoint: settings.collabLlmEndpoint,
     collabLlmModel: settings.collabLlmModel,
     collabLlmApiKey: settings.collabLlmApiKey,
+    feishuAppId: settings.feishuAppId,
+    feishuAppSecret: settings.feishuAppSecret,
+    feishuVerificationToken: settings.feishuVerificationToken,
+    feishuEncryptKey: settings.feishuEncryptKey,
+    feishuDefaultGroup: settings.feishuDefaultGroup,
   };
 }
 
@@ -100,6 +105,26 @@ export function mergeCloudSettings(
       typeof cloud.collabLlmApiKey === "string"
         ? cloud.collabLlmApiKey
         : local.collabLlmApiKey,
+    feishuAppId:
+      typeof cloud.feishuAppId === "string"
+        ? cloud.feishuAppId
+        : local.feishuAppId,
+    feishuAppSecret:
+      typeof cloud.feishuAppSecret === "string"
+        ? cloud.feishuAppSecret
+        : local.feishuAppSecret,
+    feishuVerificationToken:
+      typeof cloud.feishuVerificationToken === "string"
+        ? cloud.feishuVerificationToken
+        : local.feishuVerificationToken,
+    feishuEncryptKey:
+      typeof cloud.feishuEncryptKey === "string"
+        ? cloud.feishuEncryptKey
+        : local.feishuEncryptKey,
+    feishuDefaultGroup:
+      typeof cloud.feishuDefaultGroup === "string"
+        ? cloud.feishuDefaultGroup
+        : local.feishuDefaultGroup,
   };
 }
 
@@ -126,6 +151,11 @@ export function loadSettings(): AppSettings {
     collabLlmEndpoint: "",
     collabLlmApiKey: "",
     collabLlmModel: "",
+    feishuAppId: "",
+    feishuAppSecret: "",
+    feishuVerificationToken: "",
+    feishuEncryptKey: "",
+    feishuDefaultGroup: "",
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);

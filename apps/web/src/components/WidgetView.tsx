@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import type { AppSettings, DayInfo, ProjectGroup, ScheduleEvent, Task } from "../lib/types";
 import { EVENT_TYPE_LABELS, resolveActorLabel } from "../lib/types";
-import { formatDateTimeInTz } from "../lib/time";
+import { formatDateTimeInTz, formatWeekdayZh } from "../lib/time";
 
 interface WidgetViewProps {
   groups: ProjectGroup[];
@@ -97,7 +97,7 @@ export function WidgetView({
                   : "bg-emerald-500/25 text-emerald-200"
               }`}
             >
-              {todayInfo.label}
+              {formatWeekdayZh(todayInfo.date)} · {todayInfo.is_workday ? "工作日" : "非工作日"}
             </span>
           )}
         </div>

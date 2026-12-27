@@ -23,7 +23,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.11.0";
+const CURRENT_VERSION = "0.12.0";
 
 type SettingsTab =
   | "appearance"
@@ -52,6 +52,8 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [testingRelay, setTestingRelay] = useState(false);
   const [relayMsg, setRelayMsg] = useState<string | null>(null);
+  const [testingFeishu, setTestingFeishu] = useState(false);
+  const [feishuMsg, setFeishuMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{
     checked: boolean;
     version: string | null;
@@ -140,6 +142,36 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     await navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const testFeishuCredentials = async () => {
+    setTestingFeishu(true);
+    setFeishuMsg(null);
+    try {
+      const res = await fetch(`${baseApi}/api/v1/feishu/test`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(draft.apiToken.trim()
+            ? { Authorization: `Bearer ${draft.apiToken.trim()}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          app_id: draft.feishuAppId.trim(),
+          app_secret: draft.feishuAppSecret.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        setFeishuMsg({ ok: true, text: "凭证校验通过" });
+      } else {
+        setFeishuMsg({ ok: false, text: data.error || `校验失败 HTTP ${res.status}` });
+      }
+    } catch (err) {
+      setFeishuMsg({ ok: false, text: err instanceof Error ? err.message : "请求失败" });
+    } finally {
+      setTestingFeishu(false);
+    }
   };
 
   const sendTestWeChatRelay = async () => {
@@ -754,30 +786,116 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
               <div className="space-y-4">
                 <div className="grid gap-3.5 md:grid-cols-2">
                   {/* Card 1: Feishu */}
-                  <div className="flex flex-col rounded-2xl border border-slate-200 bg-gradient-to-br from-sky-50/70 to-white p-4 shadow-sm dark:border-slate-700 dark:from-sky-950/30 dark:to-slate-900">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
-                        飞书 · 工作侧
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyText("feishu", `${baseApi}/webhooks/feishu`)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"
-                      >
-                        {copiedKey === "feishu" ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                        {copiedKey === "feishu" ? "已复制" : "复制回调"}
-                      </button>
+                  <div className="flex flex-col rounded-2xl border border-slate-200 bg-gradient-to-br from-sky-50/70 to-white p-4 shadow-sm md:col-span-2 dark:border-slate-700 dark:from-sky-950/30 dark:to-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
+                          飞书机器人
+                        </span>
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          事件回调与凭证配置
+                        </h4>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void copyText("feishu", `${baseApi}/webhooks/feishu`)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"
+                        >
+                          {copiedKey === "feishu" ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                          {copiedKey === "feishu" ? "已复制" : "复制回调"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testingFeishu}
+                          onClick={() => void testFeishuCredentials()}
+                          className="rounded-lg bg-sky-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+                        >
+                          {testingFeishu ? "校验中..." : "测试凭证"}
+                        </button>
+                      </div>
                     </div>
-                    <h4 className="mt-2.5 text-sm font-bold text-slate-900 dark:text-slate-100">
-                      飞书机器人事件回调
-                    </h4>
+
                     <code className="mt-2 block break-all rounded-xl bg-slate-900 px-2.5 py-1.5 font-mono text-[10px] text-sky-300">
                       {baseApi}/webhooks/feishu
                     </code>
+
+                    <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-500">App ID</label>
+                        <input
+                          value={draft.feishuAppId}
+                          onChange={(e) => setDraft({ ...draft, feishuAppId: e.target.value })}
+                          placeholder="cli_..."
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-500">App Secret</label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type={showToken ? "text" : "password"}
+                            value={draft.feishuAppSecret}
+                            onChange={(e) => setDraft({ ...draft, feishuAppSecret: e.target.value })}
+                            placeholder="填入飞书 App Secret"
+                            className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowToken((v) => !v)}
+                            className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                          >
+                            {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-500">Verification Token</label>
+                        <input
+                          value={draft.feishuVerificationToken}
+                          onChange={(e) =>
+                            setDraft({ ...draft, feishuVerificationToken: e.target.value })
+                          }
+                          placeholder="事件与回调页的 Token"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-500">Encrypt Key</label>
+                        <input
+                          value={draft.feishuEncryptKey}
+                          onChange={(e) => setDraft({ ...draft, feishuEncryptKey: e.target.value })}
+                          placeholder="开启加密时填写，否则留空"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-[11px] text-slate-500">默认归属项目组</label>
+                        <input
+                          value={draft.feishuDefaultGroup}
+                          onChange={(e) => setDraft({ ...draft, feishuDefaultGroup: e.target.value })}
+                          placeholder="留空则默认归入第一个项目组"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                    </div>
+
+                    {feishuMsg && (
+                      <p
+                        className={`mt-2.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                          feishuMsg.ok
+                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            : "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                        }`}
+                      >
+                        {feishuMsg.text}
+                      </p>
+                    )}
+
                     <ol className="mt-2.5 space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                      <li>1. 飞书开放平台建机器人，填入上方地址</li>
-                      <li>2. 订阅 <code>im.message.receive_v1</code></li>
-                      <li>3. 发给机器人的消息自动进入默认收集箱</li>
+                      <li>1. 填入上方凭证后点击底部「保存设置」，会自动同步至云端 D1</li>
+                      <li>2. 飞书后台「事件与回调」选择「将事件发送至开发者服务器」，粘贴上方地址</li>
+                      <li>3. 订阅 <code>im.message.receive_v1</code>，发送给机器人的消息会自动进入收集箱</li>
                     </ol>
                   </div>
 

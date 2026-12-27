@@ -97,6 +97,12 @@ export interface AppSettings {
   collabLlmEndpoint: string;
   collabLlmApiKey: string;
   collabLlmModel: string;
+  // 飞书机器人配置（同步到私有 D1）
+  feishuAppId: string;
+  feishuAppSecret: string;
+  feishuVerificationToken: string;
+  feishuEncryptKey: string;
+  feishuDefaultGroup: string;
   // 提醒与设备
   deviceId: string;
   deviceName: string;

@@ -371,7 +371,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.11.0");
+    assert.equal(dump.version, "0.12.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -677,7 +677,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.11.0");
+    assert.equal(exported.version, "0.12.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -746,5 +746,69 @@ describe("Project Desk API integration", () => {
     const getData = (await getRes.json()) as any;
     assert.equal(getData.settings.theme, "dark");
     assert.equal(getData.settings.timeZone, "Asia/Shanghai");
+  });
+
+  it("decrypts Feishu AES-256-CBC encrypted url_verification using D1 user_settings", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const encryptKey = "test-feishu-encrypt-key-2026";
+    const verificationToken = "feishu-vtoken-123";
+
+    await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            feishuEncryptKey: encryptKey,
+            feishuVerificationToken: verificationToken,
+          },
+        }),
+      },
+      env
+    );
+
+    const enc = new TextEncoder();
+    const keyHash = await crypto.subtle.digest("SHA-256", enc.encode(encryptKey));
+    const cryptoKey = await crypto.subtle.importKey(
+      "raw",
+      keyHash,
+      { name: "AES-CBC" },
+      false,
+      ["encrypt"]
+    );
+    const iv = new Uint8Array(16).fill(7);
+    const plain = JSON.stringify({
+      type: "url_verification",
+      token: verificationToken,
+      challenge: "chal-xyz-789",
+    });
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: "AES-CBC", iv },
+      cryptoKey,
+      enc.encode(plain)
+    );
+    const combined = new Uint8Array(iv.length + cipherBuf.byteLength);
+    combined.set(iv, 0);
+    combined.set(new Uint8Array(cipherBuf), iv.length);
+    const encryptBase64 = Buffer.from(combined).toString("base64");
+
+    const res = await app.request(
+      "/webhooks/feishu",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ encrypt: encryptBase64 }),
+      },
+      env
+    );
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as any;
+    assert.equal(data.challenge, "chal-xyz-789");
   });
 });

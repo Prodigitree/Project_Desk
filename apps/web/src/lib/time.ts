@@ -57,6 +57,15 @@ export function todayYmdInTz(timeZone: string): string {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+export function formatWeekdayZh(ymd: string): string {
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return "";
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return WEEKDAYS_ZH[date.getUTCDay()] ?? "";
+}
+
 export function isoToDateTimeLocalInTz(
   iso: string | null | undefined,
   timeZone: string
