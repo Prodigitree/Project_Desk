@@ -8,6 +8,7 @@ import { calendarRouter, scheduleRouter } from "./routes/schedule.ts";
 import { logsRouter } from "./routes/logs.ts";
 import { devicesRouter, remindersRouter } from "./routes/reminders.ts";
 import { snapshotRouter } from "./routes/snapshot.ts";
+import { updatesRouter } from "./routes/updates.ts";
 
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>();
@@ -15,8 +16,11 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.2.0" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.3.0" })
   );
+
+  // Public release update proxy (no API token required)
+  app.route("/updates", updatesRouter);
 
   // Bearer token auth for all /api/* routes
   app.use("/api/*", async (c, next) => {

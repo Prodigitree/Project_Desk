@@ -1,7 +1,10 @@
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Download, RefreshCw, X } from "lucide-react";
 import type { AppSettings } from "../lib/types";
+import { createApiClient } from "../lib/api";
 import type { ReminderRoutingMode } from "@project-desk/shared";
+
+const CURRENT_VERSION = "0.3.0";
 
 interface SettingsModalProps {
   open: boolean;
@@ -12,8 +15,31 @@ interface SettingsModalProps {
 
 export function SettingsModal({ open, settings, onClose, onSave }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const [checking, setChecking] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<{
+    checked: boolean;
+    version: string | null;
+    notes: string;
+    downloadUrl: string | null;
+  }>({ checked: false, version: null, notes: "", downloadUrl: null });
 
   if (!open) return null;
+
+  const handleCheckUpdate = async () => {
+    setChecking(true);
+    try {
+      const api = createApiClient(draft);
+      const info = await api.checkUpdates();
+      setUpdateInfo({
+        checked: true,
+        version: info.version,
+        notes: info.notes,
+        downloadUrl: info.downloadUrl ?? info.directUrl,
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <div
@@ -95,6 +121,55 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
             />
             将本设备设为主力提醒设备
           </label>
+
+          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-medium text-slate-800 dark:text-slate-100">
+                  版本与端内更新
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  当前版本：v{CURRENT_VERSION}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCheckUpdate()}
+                disabled={checking}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
+                检查更新
+              </button>
+            </div>
+            {updateInfo.checked && (
+              <div className="mt-2 text-[11px] text-slate-600 dark:text-slate-300">
+                {updateInfo.version ? (
+                  <div className="space-y-1.5">
+                    <div>
+                      发现最新发布：<strong>v{updateInfo.version}</strong>
+                      {updateInfo.version === CURRENT_VERSION ? "（已是最新）" : ""}
+                    </div>
+                    {updateInfo.downloadUrl && (
+                      <a
+                        href={updateInfo.downloadUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500"
+                      >
+                        <Download className="h-3 w-3" />
+                        通过加速通道下载安装包
+                      </a>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-slate-500">
+                    暂无已发布的 GitHub Release（或更新网关未连接）。
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="mt-5 flex justify-end gap-2">

@@ -4,6 +4,7 @@ export interface Env {
   DB: D1Database;
   API_TOKEN?: string;
   DEV_ALLOW_NO_AUTH?: string;
+  GITHUB_REPO?: string;
 }
 
 export function newId(): string {

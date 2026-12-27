@@ -13,3 +13,4 @@ database_id = "00000000-0000-0000-0000-000000000000"
 # Local development allows requests without Authorization header when API_TOKEN is unset.
 # In production, set DEV_ALLOW_NO_AUTH = "false" and run: npx wrangler secret put API_TOKEN
 DEV_ALLOW_NO_AUTH = "true"
+GITHUB_REPO = "Prodigitree/project-desk"

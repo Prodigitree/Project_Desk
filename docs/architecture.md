@@ -72,7 +72,7 @@
 | **云端后端与数据库** | **Cloudflare**（Pages + Workers + D1 + Durable Objects） | `$0/月`、永不休眠、全球边缘节点直连稳定。 |
 | **跨平台客户端** | **Tauri v2 + React + TypeScript + Tailwind CSS** | 一套代码覆盖 **Web/PWA（iPad / iPhone 先用浏览器替代）+ Windows + macOS + Android**。 |
 | **AI 协同接入** | **Project Desk MCP Server + REST API** | 与前端共享 Schema，支持项目快照抓取、任务读写、双层日志读写。 |
-| **构建与发布** | **GitHub Private 仓库 + GitHub Actions + Releases** | 云端自动构建多平台安装包（无需额外购置设备）。 |
+| **构建与发布** | **GitHub 公开仓库 + GitHub Actions + Releases** | 云端自动构建多平台安装包（无限免费额度，无需额外购置设备）。 |
 | **端内更新与国内加速** | **Cloudflare Workers 更新代理 + 多源 Fallback** | 首版支持手动安装；后续由 Cloudflare 代理转发 GitHub Releases，规避国内网络卡顿，端内一键校验更新。 |
 
 ---

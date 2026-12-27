@@ -227,4 +227,81 @@ describe("Project Desk API integration", () => {
     assert.match(md, /考试请假/);
     assert.match(md, /第一场考试/);
   });
+
+  it("rewrites release URLs through Cloudflare update proxy", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPath),
+      DEV_ALLOW_NO_AUTH: "true",
+      GITHUB_REPO: "Prodigitree/project-desk",
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/releases/latest/download/latest.json")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.3.0",
+            notes: "Phase 3 release",
+            platforms: {
+              "windows-x86_64": {
+                signature: "sig",
+                url: "https://github.com/Prodigitree/project-desk/releases/download/v0.3.0/ProjectDesk_0.3.0_x64-setup.exe",
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/repos/Prodigitree/project-desk/releases/latest")) {
+        return new Response(
+          JSON.stringify({
+            tag_name: "v0.3.0",
+            body: "Android APK ready",
+            published_at: "2026-12-27T11:20:00Z",
+            assets: [
+              {
+                name: "project-desk-v0.3.0.apk",
+                size: 123456,
+                browser_download_url:
+                  "https://github.com/Prodigitree/project-desk/releases/download/v0.3.0/project-desk-v0.3.0.apk",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const latestRes = await app.request(
+        "https://desk.example.com/updates/latest.json",
+        {},
+        env
+      );
+      assert.equal(latestRes.status, 200);
+      const latest = (await latestRes.json()) as any;
+      assert.equal(
+        latest.platforms["windows-x86_64"].url,
+        "https://desk.example.com/updates/download/v0.3.0/ProjectDesk_0.3.0_x64-setup.exe"
+      );
+
+      const androidRes = await app.request(
+        "https://desk.example.com/updates/android.json",
+        {},
+        env
+      );
+      assert.equal(androidRes.status, 200);
+      const android = (await androidRes.json()) as any;
+      assert.equal(android.version, "0.3.0");
+      assert.equal(
+        android.download_url,
+        "https://desk.example.com/updates/download/v0.3.0/project-desk-v0.3.0.apk"
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

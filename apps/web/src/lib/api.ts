@@ -259,6 +259,39 @@ export function createApiClient(settings: AppSettings) {
         method: "POST",
         body: { ...input, device_id: settings.deviceId, actor: "human" },
       }),
+
+    checkUpdates: async (): Promise<{
+      version: string | null;
+      tag: string | null;
+      notes: string;
+      downloadUrl: string | null;
+      directUrl: string | null;
+    }> => {
+      try {
+        const res = await reqJson<{
+          version: string;
+          tag: string;
+          notes: string;
+          download_url: string | null;
+          direct_url: string | null;
+        }>("/updates/android.json");
+        return {
+          version: res.version,
+          tag: res.tag,
+          notes: res.notes,
+          downloadUrl: res.download_url,
+          directUrl: res.direct_url,
+        };
+      } catch {
+        return {
+          version: null,
+          tag: null,
+          notes: "",
+          downloadUrl: null,
+          directUrl: null,
+        };
+      }
+    },
   };
 }
 
