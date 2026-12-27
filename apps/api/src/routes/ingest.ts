@@ -123,6 +123,7 @@ exportRouter.get("/", async (c) => {
     overridesRes,
     readableLogsRes,
     aiLogsRes,
+    userSettingsRes,
   ] = await Promise.all([
     c.env.DB.prepare(`SELECT * FROM project_groups ORDER BY sort_order ASC, created_at ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM projects ORDER BY sort_order ASC, created_at ASC`).all(),
@@ -134,10 +135,11 @@ exportRouter.get("/", async (c) => {
     c.env.DB.prepare(`SELECT * FROM calendar_overrides ORDER BY date ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM readable_logs ORDER BY created_at DESC LIMIT 500`).all(),
     c.env.DB.prepare(`SELECT * FROM ai_logs ORDER BY created_at DESC LIMIT 500`).all(),
+    c.env.DB.prepare(`SELECT * FROM user_settings`).all(),
   ]);
 
   const payload = {
-    version: "0.10.2",
+    version: "0.11.0",
     exported_at: nowIso(),
     groups: (groupsRes.results ?? []).map((r) => mapGroupRow(r as Record<string, unknown>)),
     projects: projectsRes.results ?? [],
@@ -149,6 +151,7 @@ exportRouter.get("/", async (c) => {
     calendar_overrides: overridesRes.results ?? [],
     readable_logs: readableLogsRes.results ?? [],
     ai_logs: aiLogsRes.results ?? [],
+    user_settings: userSettingsRes.results ?? [],
   };
 
   return c.json(payload, 200, {

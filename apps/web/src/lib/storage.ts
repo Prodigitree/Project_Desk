@@ -28,9 +28,84 @@ function makeDeviceId(): string {
   return `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function detectDefaultApiUrl(): string {
+  if (typeof window !== "undefined" && window.location.hostname.endsWith(".pages.dev")) {
+    return "https://project-desk-api.prodigitree.workers.dev";
+  }
+  return "";
+}
+
+export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    theme: settings.theme,
+    density: settings.density,
+    defaultView: settings.defaultView,
+    weekStartsOn: settings.weekStartsOn,
+    timeZone: settings.timeZone,
+    showHolidays: settings.showHolidays,
+    defaultLeaveNote: settings.defaultLeaveNote,
+    actorProfiles: settings.actorProfiles,
+    aiActors: settings.actorProfiles.map((p) => p.id),
+    quietHoursEnabled: settings.quietHoursEnabled,
+    quietHoursStart: settings.quietHoursStart,
+    quietHoursEnd: settings.quietHoursEnd,
+    collabLlmEndpoint: settings.collabLlmEndpoint,
+    collabLlmModel: settings.collabLlmModel,
+    collabLlmApiKey: settings.collabLlmApiKey,
+  };
+}
+
+export function mergeCloudSettings(
+  local: AppSettings,
+  cloud: Partial<AppSettings> | null | undefined
+): AppSettings {
+  if (!cloud || typeof cloud !== "object") return local;
+  const profiles =
+    Array.isArray(cloud.actorProfiles) && cloud.actorProfiles.length > 0
+      ? cloud.actorProfiles
+      : local.actorProfiles;
+  return {
+    ...local,
+    theme: cloud.theme ?? local.theme,
+    density: cloud.density ?? local.density,
+    defaultView: cloud.defaultView ?? local.defaultView,
+    weekStartsOn:
+      cloud.weekStartsOn === 0 || cloud.weekStartsOn === 1
+        ? cloud.weekStartsOn
+        : local.weekStartsOn,
+    timeZone: cloud.timeZone || local.timeZone,
+    showHolidays:
+      typeof cloud.showHolidays === "boolean" ? cloud.showHolidays : local.showHolidays,
+    defaultLeaveNote:
+      typeof cloud.defaultLeaveNote === "string"
+        ? cloud.defaultLeaveNote
+        : local.defaultLeaveNote,
+    actorProfiles: profiles,
+    aiActors: profiles.map((p) => p.id),
+    quietHoursEnabled:
+      typeof cloud.quietHoursEnabled === "boolean"
+        ? cloud.quietHoursEnabled
+        : local.quietHoursEnabled,
+    quietHoursStart: cloud.quietHoursStart || local.quietHoursStart,
+    quietHoursEnd: cloud.quietHoursEnd || local.quietHoursEnd,
+    collabLlmEndpoint:
+      typeof cloud.collabLlmEndpoint === "string"
+        ? cloud.collabLlmEndpoint
+        : local.collabLlmEndpoint,
+    collabLlmModel:
+      typeof cloud.collabLlmModel === "string"
+        ? cloud.collabLlmModel
+        : local.collabLlmModel,
+    collabLlmApiKey:
+      typeof cloud.collabLlmApiKey === "string"
+        ? cloud.collabLlmApiKey
+        : local.collabLlmApiKey,
+  };
+}
+
 export function loadSettings(): AppSettings {
   const defaults: AppSettings = {
-    apiUrl: "",
+    apiUrl: detectDefaultApiUrl(),
     apiToken: "",
     theme: "light",
     density: "comfortable",
@@ -66,6 +141,7 @@ export function loadSettings(): AppSettings {
     return {
       ...defaults,
       ...parsed,
+      apiUrl: parsed.apiUrl || defaults.apiUrl,
       deviceId: parsed.deviceId || defaults.deviceId,
       weekStartsOn: parsed.weekStartsOn === 0 ? 0 : 1,
       timeZone: parsed.timeZone || "Asia/Shanghai",

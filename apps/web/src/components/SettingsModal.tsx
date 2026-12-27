@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   Bot,
@@ -23,7 +23,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.10.2";
+const CURRENT_VERSION = "0.11.0";
 
 type SettingsTab =
   | "appearance"
@@ -57,6 +57,12 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     version: string | null;
     downloadUrl: string | null;
   }>({ checked: false, version: null, downloadUrl: null });
+
+  useEffect(() => {
+    if (open) {
+      setDraft(settings);
+    }
+  }, [open, settings]);
 
   if (!open) return null;
 

@@ -12,6 +12,7 @@ import { updatesRouter } from "./routes/updates.ts";
 import { exportRouter, ingestRouter } from "./routes/ingest.ts";
 import { memoriesRouter } from "./routes/memories.ts";
 import { collabRouter } from "./routes/collab.ts";
+import { settingsRouter } from "./routes/settings.ts";
 import { createMcpRouter } from "./routes/mcp.ts";
 import { feishuRouter } from "./routes/feishu.ts";
 import { wechatPublicRouter, wechatRelayRouter } from "./routes/wechat.ts";
@@ -22,7 +23,7 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.10.2" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.11.0" })
   );
 
   // Public release update proxy (no API token required)
@@ -75,6 +76,7 @@ export function createApp() {
   app.route("/api/v1/export", exportRouter);
   app.route("/api/v1/memories", memoriesRouter);
   app.route("/api/v1/collab", collabRouter);
+  app.route("/api/v1/settings", settingsRouter);
   app.route("/mcp", createMcpRouter(app));
   app.route("/webhooks/wechat", wechatRelayRouter);
 

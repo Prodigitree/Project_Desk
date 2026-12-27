@@ -373,6 +373,20 @@ export function createApiClient(settings: AppSettings) {
     },
 
     exportBackup: () => reqText("/api/v1/export"),
+
+    getCloudSettings: () =>
+      reqJson<{ settings: Partial<AppSettings> | null; updated_at: string | null }>(
+        "/api/v1/settings"
+      ),
+
+    saveCloudSettings: (settingsPayload: Partial<AppSettings>) =>
+      reqJson<{ ok: boolean; settings: Partial<AppSettings>; updated_at: string }>(
+        "/api/v1/settings",
+        {
+          method: "PUT",
+          body: { settings: settingsPayload },
+        }
+      ),
   };
 }
 

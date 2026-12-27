@@ -64,6 +64,7 @@ describe("Project Desk API integration", () => {
     resolve(import.meta.dirname, "../migrations/0003_webhook_state.sql"),
     resolve(import.meta.dirname, "../migrations/0004_task_hierarchy.sql"),
     resolve(import.meta.dirname, "../migrations/0005_collab.sql"),
+    resolve(import.meta.dirname, "../migrations/0006_user_settings.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -370,7 +371,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.10.2");
+    assert.equal(dump.version, "0.11.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -676,7 +677,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.10.2");
+    assert.equal(exported.version, "0.11.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -707,5 +708,43 @@ describe("Project Desk API integration", () => {
     const logsRes = await app.request(`/api/v1/logs/readable?entity_id=${message.id}`, {}, env);
     const logsData = (await logsRes.json()) as any;
     assert.equal(logsData.logs.length, 2);
+  });
+
+  it("persists and retrieves cloud user settings", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const initialRes = await app.request("/api/v1/settings", {}, env);
+    assert.equal(initialRes.status, 200);
+    const initial = (await initialRes.json()) as any;
+    assert.equal(initial.settings, null);
+
+    const putRes = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            theme: "dark",
+            timeZone: "Asia/Shanghai",
+            weekStartsOn: 1,
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(putRes.status, 200);
+    const putData = (await putRes.json()) as any;
+    assert.equal(putData.ok, true);
+
+    const getRes = await app.request("/api/v1/settings", {}, env);
+    assert.equal(getRes.status, 200);
+    const getData = (await getRes.json()) as any;
+    assert.equal(getData.settings.theme, "dark");
+    assert.equal(getData.settings.timeZone, "Asia/Shanghai");
   });
 });

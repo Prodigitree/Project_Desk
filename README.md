@@ -1,4 +1,4 @@
-# Daily: Project Desk (v0.10.2)
+# Daily: Project Desk (v0.11.0)
 
 面向 **「人 + 多 AI 协同」** 的轻量任务与项目同步中枢。
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Table2,
   MessageSquare,
@@ -25,6 +25,8 @@ import { createApiClient } from "./lib/api";
 import {
   loadCachedSnapshot,
   loadSettings,
+  mergeCloudSettings,
+  pickCloudSettings,
   saveCachedSnapshot,
   saveSettings,
 } from "./lib/storage";
@@ -79,6 +81,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const api = useMemo(() => createApiClient(settings), [settings]);
+  const lastPulledConnRef = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -119,6 +122,34 @@ export function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Pull cloud settings from private D1 once per connection key (apiUrl + apiToken)
+  useEffect(() => {
+    const connKey = `${settings.apiUrl.trim()}|${settings.apiToken.trim()}`;
+    if (!settings.apiToken.trim() && window.location.hostname.endsWith(".pages.dev")) {
+      return;
+    }
+    if (lastPulledConnRef.current === connKey) return;
+    lastPulledConnRef.current = connKey;
+
+    let cancelled = false;
+    api
+      .getCloudSettings()
+      .then((res) => {
+        if (cancelled || !res.settings) return;
+        setSettings((prev) => {
+          const merged = mergeCloudSettings(prev, res.settings);
+          saveSettings(merged);
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Ignore when offline or unauthenticated
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, settings.apiUrl, settings.apiToken]);
 
   // Heartbeat every 60s + reminder poll every 30s (respects quiet hours)
   useEffect(() => {
@@ -166,7 +197,11 @@ export function App() {
   const handleSaveSettings = (next: AppSettings) => {
     setSettings(next);
     saveSettings(next);
-    showToast("设置已保存");
+    const nextApi = createApiClient(next);
+    nextApi
+      .saveCloudSettings(pickCloudSettings(next))
+      .then(() => showToast("设置已同步云端"))
+      .catch(() => showToast("设置已保存本地"));
   };
 
   const handleToggleTheme = () => {
@@ -176,6 +211,7 @@ export function App() {
     };
     setSettings(next);
     saveSettings(next);
+    api.saveCloudSettings(pickCloudSettings(next)).catch(() => {});
   };
 
   const handleUpdateTask = async (id: string, patch: Partial<Task>) => {
@@ -278,7 +314,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.10.2</span>
+                <span>v0.11.0</span>
                 {todayInfo && (
                   <span
                     className={`rounded px-1.5 font-medium ${
