@@ -24,11 +24,20 @@ export function loadSettings(): AppSettings {
   const defaults: AppSettings = {
     apiUrl: "",
     apiToken: "",
+    theme: "light",
+    density: "comfortable",
+    defaultView: "table",
+    weekStartsOn: 1,
+    showHolidays: true,
+    defaultLeaveNote: "请假",
     deviceId: makeDeviceId(),
     deviceName: detectDefaultDeviceName(),
     routingMode: "active_device",
     isPrimary: false,
-    theme: "light",
+    quietHoursEnabled: false,
+    quietHoursStart: "23:00",
+    quietHoursEnd: "08:00",
+    aiActors: ["antigravity", "gemini", "codex", "claude", "human"],
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -41,6 +50,11 @@ export function loadSettings(): AppSettings {
       ...defaults,
       ...parsed,
       deviceId: parsed.deviceId || defaults.deviceId,
+      weekStartsOn: parsed.weekStartsOn === 0 ? 0 : 1,
+      aiActors:
+        Array.isArray(parsed.aiActors) && parsed.aiActors.length > 0
+          ? parsed.aiActors
+          : defaults.aiActors,
     };
   } catch {
     return defaults;
@@ -70,5 +84,13 @@ export function saveCachedSnapshot(snapshot: SnapshotResponse): void {
     localStorage.setItem(SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
   } catch {
     // ignore quota errors
+  }
+}
+
+export function clearCachedSnapshot(): void {
+  try {
+    localStorage.removeItem(SNAPSHOT_CACHE_KEY);
+  } catch {
+    // ignore
   }
 }

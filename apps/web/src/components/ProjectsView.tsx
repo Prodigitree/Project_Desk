@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Check, Copy, FolderPlus, Plus, GitBranch } from "lucide-react";
-import type { ProjectGroup, ProjectWithDecisions } from "../lib/types";
+import { Brain, Check, Copy, FolderPlus, Plus, Trash2, GitBranch } from "lucide-react";
+import type { Memory, ProjectGroup, ProjectWithDecisions } from "../lib/types";
+import type { MemoryCategory, MemoryScope } from "@project-desk/shared";
 
 interface ProjectsViewProps {
   groups: ProjectGroup[];
   projects: ProjectWithDecisions[];
+  memories: Memory[];
   offline: boolean;
   onCreateGroup: (input: { name: string; description: string; color: string }) => Promise<void>;
   onCreateProject: (input: {
@@ -17,6 +19,13 @@ interface ProjectsViewProps {
     projectId: string,
     input: { title: string; decision: string; rationale: string }
   ) => Promise<void>;
+  onCreateMemory: (input: {
+    scope: MemoryScope;
+    category: MemoryCategory;
+    title: string;
+    content: string;
+  }) => Promise<void>;
+  onDeleteMemory: (id: string) => Promise<void>;
   onCopySnapshot: (projectId?: string, groupId?: string) => Promise<void>;
 }
 
@@ -25,12 +34,19 @@ const COLORS = ["#0ea5e9", "#6366f1", "#10b981", "#f59e0b", "#ef4444", "#64748b"
 export function ProjectsView({
   groups,
   projects,
+  memories,
   offline,
   onCreateGroup,
   onCreateProject,
   onAddDecision,
+  onCreateMemory,
+  onDeleteMemory,
   onCopySnapshot,
 }: ProjectsViewProps) {
+  const [memTitle, setMemTitle] = useState("");
+  const [memContent, setMemContent] = useState("");
+  const [memCategory, setMemCategory] = useState<MemoryCategory>("preference");
+  const [showMemForm, setShowMemForm] = useState(false);
   const [showGroupForm, setShowGroupForm] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupDesc, setGroupDesc] = useState("");
@@ -392,6 +408,128 @@ export function ProjectsView({
           </section>
         );
       })}
+
+      {/* Cross-AI Shared Memory Section */}
+      <section className="space-y-3 border-t border-slate-200 pt-6 dark:border-slate-800">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Brain className="h-4 w-4 text-sky-500" />
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              跨 AI 共享记忆 ({memories.length})
+            </h3>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              所有 MCP 与快照自动同步这份记忆
+            </span>
+          </div>
+          {!offline && (
+            <button
+              onClick={() => setShowMemForm((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white dark:bg-sky-500 dark:text-slate-950"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新增记忆
+            </button>
+          )}
+        </div>
+
+        {showMemForm && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!memTitle.trim() || !memContent.trim()) return;
+              await onCreateMemory({
+                scope: "global",
+                category: memCategory,
+                title: memTitle.trim(),
+                content: memContent.trim(),
+              });
+              setMemTitle("");
+              setMemContent("");
+              setShowMemForm(false);
+            }}
+            className="space-y-2 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={memTitle}
+                onChange={(e) => setMemTitle(e.target.value)}
+                placeholder="记忆标题（例如：操作者身份区分）"
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
+              />
+              <select
+                value={memCategory}
+                onChange={(e) => setMemCategory(e.target.value as MemoryCategory)}
+                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="preference">偏好</option>
+                <option value="constraint">约束</option>
+                <option value="fact">事实</option>
+                <option value="pitfall">踩坑</option>
+                <option value="context">上下文</option>
+              </select>
+            </div>
+            <textarea
+              value={memContent}
+              onChange={(e) => setMemContent(e.target.value)}
+              rows={2}
+              placeholder="希望所有 AI 共同记住的内容..."
+              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowMemForm(false)}
+                className="rounded px-3 py-1 text-xs text-slate-500"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="rounded bg-slate-900 px-3 py-1 text-xs font-medium text-white dark:bg-sky-500 dark:text-slate-950"
+              >
+                保存记忆
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid gap-3 md:grid-cols-2">
+          {memories.map((m) => (
+            <div
+              key={m.id}
+              className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                    {m.scope}/{m.category}
+                  </span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {m.title}
+                  </span>
+                </div>
+                <p className="leading-relaxed text-slate-600 dark:text-slate-300">
+                  {m.content}
+                </p>
+                <div className="text-[10px] text-slate-400">来源：{m.source_actor}</div>
+              </div>
+              {!offline && (
+                <button
+                  onClick={() => void onDeleteMemory(m.id)}
+                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+          {memories.length === 0 && (
+            <div className="col-span-full rounded-lg border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-800">
+              暂无共享记忆（可通过此处或任意 AI 的 MCP 写入）
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

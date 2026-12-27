@@ -1,6 +1,7 @@
 import type {
   AiLog,
   DayInfo,
+  Memory,
   Project,
   ProjectDecision,
   ProjectGroup,
@@ -26,6 +27,7 @@ export interface SnapshotResponse {
   groups: ProjectGroup[];
   projects: ProjectWithDecisions[];
   tasks: Task[];
+  memories: Memory[];
   calendar: {
     start: string;
     end: string;
@@ -54,14 +56,30 @@ export interface PendingRemindersResponse {
   reminders: PendingReminder[];
 }
 
+export type ViewKey = "table" | "projects" | "calendar" | "logs";
+
 export interface AppSettings {
+  // 连接与同步
   apiUrl: string;
   apiToken: string;
+  // 外观与阅读
+  theme: "light" | "dark" | "system";
+  density: "comfortable" | "normal" | "compact";
+  defaultView: ViewKey;
+  // 日历与工作日
+  weekStartsOn: 1 | 0; // 1 = 周一（默认）, 0 = 周日
+  showHolidays: boolean;
+  defaultLeaveNote: string;
+  // 提醒与设备
   deviceId: string;
   deviceName: string;
   routingMode: ReminderRoutingMode;
   isPrimary: boolean;
-  theme: "light" | "dark";
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  // AI 协作身份
+  aiActors: string[];
 }
 
 export const STATUS_META: Record<
@@ -144,4 +162,4 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   other: "日程",
 };
 
-export type { AiLog, ReadableLog, DayInfo, ProjectGroup, Task, ScheduleEvent };
+export type { AiLog, ReadableLog, DayInfo, Memory, ProjectGroup, Task, ScheduleEvent };

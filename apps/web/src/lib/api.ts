@@ -1,6 +1,8 @@
 import type {
   AiLog,
   AppSettings,
+  DayInfo,
+  Memory,
   PendingRemindersResponse,
   ProjectGroup,
   ReadableLog,
@@ -10,6 +12,8 @@ import type {
 } from "./types";
 import type {
   EventType,
+  MemoryCategory,
+  MemoryScope,
   OverrideDayType,
   Project,
   ProjectDecision,
@@ -191,6 +195,16 @@ export function createApiClient(settings: AppSettings) {
         { method: "DELETE" }
       ),
 
+    getCalendarDays: (start: string, end: string) =>
+      reqJson<{
+        start: string;
+        end: string;
+        days: DayInfo[];
+        events: ScheduleEvent[];
+      }>(
+        `/api/v1/calendar/days?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+      ),
+
     setDayOverride: (date: string, day_type: OverrideDayType, note = "") =>
       reqJson(`/api/v1/calendar/overrides/${encodeURIComponent(date)}`, {
         method: "PUT",
@@ -230,6 +244,25 @@ export function createApiClient(settings: AppSettings) {
       if (params.entityId) qs.set("entity_id", params.entityId);
       return reqJson<{ logs: AiLog[] }>(`/api/v1/logs/ai?${qs.toString()}`);
     },
+
+    createMemory: (input: {
+      scope: MemoryScope;
+      category: MemoryCategory;
+      title: string;
+      content: string;
+      group_id?: string | null;
+      project_id?: string | null;
+      tags?: string[];
+    }) =>
+      reqJson<{ memory: Memory }>("/api/v1/memories", {
+        method: "POST",
+        body: { ...input, source_actor: "human", actor: "human" },
+      }),
+
+    deleteMemory: (id: string) =>
+      reqJson(`/api/v1/memories/${encodeURIComponent(id)}?actor=human`, {
+        method: "DELETE",
+      }),
 
     heartbeat: () =>
       reqJson("/api/v1/devices/heartbeat", {

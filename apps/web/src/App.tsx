@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Kanban,
-  ListTodo,
+  Table2,
   FolderKanban,
-  CalendarClock,
+  CalendarDays,
+  ScrollText,
   RefreshCw,
   Settings,
   Sun,
@@ -18,6 +18,7 @@ import type {
   PendingReminder,
   SnapshotResponse,
   Task,
+  ViewKey,
 } from "./lib/types";
 import { createApiClient } from "./lib/api";
 import {
@@ -28,21 +29,21 @@ import {
 } from "./lib/storage";
 import type {
   EventType,
+  MemoryCategory,
+  MemoryScope,
   OverrideDayType,
   ReminderAckAction,
   TaskPriority,
   TaskStatus,
 } from "@project-desk/shared";
-import { KanbanView } from "./components/KanbanView";
-import { TodoView } from "./components/TodoView";
+import { TaskTableView } from "./components/TaskTableView";
 import { ProjectsView } from "./components/ProjectsView";
-import { CalendarLogsView } from "./components/CalendarLogsView";
+import { CalendarView } from "./components/CalendarView";
+import { LogsView } from "./components/LogsView";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { SettingsModal } from "./components/SettingsModal";
 import { ReminderToast } from "./components/ReminderToast";
 import { WidgetView } from "./components/WidgetView";
-
-type ViewKey = "kanban" | "todo" | "projects" | "calendar";
 
 const EMPTY_SNAPSHOT: SnapshotResponse = {
   generated_at: "",
@@ -50,6 +51,7 @@ const EMPTY_SNAPSHOT: SnapshotResponse = {
   groups: [],
   projects: [],
   tasks: [],
+  memories: [],
   calendar: { start: "", end: "", days: [], events: [] },
   recent_logs: [],
 };
@@ -59,10 +61,11 @@ export function App() {
   const [widgetMode, setWidgetMode] = useState<boolean>(
     () => new URLSearchParams(window.location.search).get("mode") === "widget"
   );
-  const [view, setView] = useState<ViewKey>("kanban");
-  const [snapshot, setSnapshot] = useState<SnapshotResponse>(
-    () => loadCachedSnapshot() ?? EMPTY_SNAPSHOT
-  );
+  const [view, setView] = useState<ViewKey>(() => loadSettings().defaultView);
+  const [snapshot, setSnapshot] = useState<SnapshotResponse>(() => {
+    const cached = loadCachedSnapshot();
+    return cached ? { ...EMPTY_SNAPSHOT, ...cached, memories: cached.memories ?? [] } : EMPTY_SNAPSHOT;
+  });
   const [aiLogs, setAiLogs] = useState<AiLog[]>([]);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -76,7 +79,12 @@ export function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (settings.theme === "dark") {
+    const prefersDark =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    const useDark =
+      settings.theme === "dark" || (settings.theme === "system" && prefersDark);
+    if (useDark) {
       root.classList.add("dark");
     } else {
       root.classList.remove("dark");
@@ -92,8 +100,9 @@ export function App() {
     setLoading(true);
     try {
       const data = await api.getSnapshot(true, 14);
-      setSnapshot(data);
-      saveCachedSnapshot(data);
+      const normalized = { ...data, memories: data.memories ?? [] };
+      setSnapshot(normalized);
+      saveCachedSnapshot(normalized);
       setOffline(false);
       setErrorMsg(null);
     } catch (err) {
@@ -108,23 +117,31 @@ export function App() {
     void refresh();
   }, [refresh]);
 
-  // Heartbeat every 60s + reminder poll every 30s
+  // Heartbeat every 60s + reminder poll every 30s (respects quiet hours)
   useEffect(() => {
     let active = true;
+    const inQuietHours = () => {
+      if (!settings.quietHoursEnabled) return false;
+      const now = new Date();
+      const cur = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const start = settings.quietHoursStart;
+      const end = settings.quietHoursEnd;
+      if (start <= end) return cur >= start && cur <= end;
+      return cur >= start || cur <= end;
+    };
+
     const tickHeartbeat = () => {
-      if (!offline) {
-        api.heartbeat().catch(() => {});
-      }
+      if (!offline) api.heartbeat().catch(() => {});
     };
     const tickReminders = async () => {
+      if (inQuietHours()) {
+        setPendingReminders([]);
+        return;
+      }
       try {
         const res = await api.getPendingReminders();
         if (!active) return;
-        if (res.should_notify_this_device) {
-          setPendingReminders(res.reminders);
-        } else {
-          setPendingReminders([]);
-        }
+        setPendingReminders(res.should_notify_this_device ? res.reminders : []);
       } catch {
         // ignore poll failure when offline
       }
@@ -139,7 +156,7 @@ export function App() {
       window.clearInterval(hbTimer);
       window.clearInterval(remTimer);
     };
-  }, [api, offline]);
+  }, [api, offline, settings.quietHoursEnabled, settings.quietHoursStart, settings.quietHoursEnd]);
 
   const todayInfo = snapshot.calendar.days[0];
 
@@ -158,37 +175,22 @@ export function App() {
     saveSettings(next);
   };
 
-  const handleQuickCreateKanban = async (groupId: string, status: TaskStatus) => {
-    const title = window.prompt("请输入新任务短标题：");
-    if (!title?.trim()) return;
-    await api.createTask({ group_id: groupId, title: title.trim(), status });
-    await refresh();
-    showToast("已创建任务");
-  };
-
-  const handleMoveStatus = async (task: Task, status: TaskStatus) => {
-    await api.updateTask(task.id, { status });
+  const handleUpdateTask = async (id: string, patch: Partial<Task>) => {
+    await api.updateTask(id, patch);
     await refresh();
   };
 
-  const handleToggleDone = async (task: Task) => {
-    await api.updateTask(task.id, {
-      status: task.status === "done" ? "todo" : "done",
-    });
-    await refresh();
-  };
-
-  const handleQuickAddTodo = async (input: {
+  const handleCreateTask = async (input: {
     group_id: string;
     project_id?: string | null;
     title: string;
-    priority: TaskPriority;
+    status?: TaskStatus;
+    priority?: TaskPriority;
     owner_ai?: string | null;
-    status: "inbox" | "todo";
   }) => {
     await api.createTask(input);
     await refresh();
-    showToast("已添加待办");
+    showToast("已添加任务");
   };
 
   const handleCopySnapshot = async (projectId?: string, groupId?: string) => {
@@ -228,11 +230,11 @@ export function App() {
     );
   };
 
-  const navItems: { key: ViewKey; label: string; icon: typeof Kanban }[] = [
-    { key: "kanban", label: "项目看板", icon: Kanban },
-    { key: "todo", label: "日常待办", icon: ListTodo },
-    { key: "projects", label: "项目与决策", icon: FolderKanban },
-    { key: "calendar", label: "日程与日志", icon: CalendarClock },
+  const navItems: { key: ViewKey; label: string; icon: typeof Table2 }[] = [
+    { key: "table", label: "任务表", icon: Table2 },
+    { key: "projects", label: "项目与记忆", icon: FolderKanban },
+    { key: "calendar", label: "日历", icon: CalendarDays },
+    { key: "logs", label: "日志", icon: ScrollText },
   ];
 
   if (widgetMode) {
@@ -261,8 +263,8 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-3">
             <img src="/icon.svg" alt="Project Desk" className="h-7 w-7 rounded-lg" />
             <div>
@@ -270,10 +272,10 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.5.0</span>
+                <span>v0.6.0</span>
                 {todayInfo && (
                   <span
-                    className={`rounded px-1.5 py-0.2 font-medium ${
+                    className={`rounded px-1.5 font-medium ${
                       todayInfo.is_workday
                         ? "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
                         : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
@@ -294,7 +296,7 @@ export function App() {
                 <button
                   key={item.key}
                   onClick={() => setView(item.key)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
                     active
                       ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
                       : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -336,7 +338,7 @@ export function App() {
             </button>
             <button
               onClick={() => setSettingsOpen(true)}
-              title="连接与提醒设置"
+              title="设置中心"
               className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <Settings className="h-4 w-4" />
@@ -355,27 +357,17 @@ export function App() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
-        {view === "kanban" && (
-          <KanbanView
-            groups={snapshot.groups}
-            tasks={snapshot.tasks}
-            offline={offline}
-            onSelectTask={setActiveTask}
-            onQuickCreate={(gid, st) => void handleQuickCreateKanban(gid, st)}
-            onMoveStatus={(t, st) => void handleMoveStatus(t, st)}
-          />
-        )}
-
-        {view === "todo" && (
-          <TodoView
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6">
+        {view === "table" && (
+          <TaskTableView
             groups={snapshot.groups}
             projects={snapshot.projects}
             tasks={snapshot.tasks}
+            settings={settings}
             offline={offline}
             onSelectTask={setActiveTask}
-            onToggleDone={(t) => void handleToggleDone(t)}
-            onQuickAdd={handleQuickAddTodo}
+            onUpdateTask={handleUpdateTask}
+            onCreateTask={handleCreateTask}
           />
         )}
 
@@ -383,6 +375,7 @@ export function App() {
           <ProjectsView
             groups={snapshot.groups}
             projects={snapshot.projects}
+            memories={snapshot.memories}
             offline={offline}
             onCreateGroup={async (input) => {
               await api.createGroup(input);
@@ -399,17 +392,30 @@ export function App() {
               await refresh();
               showToast("已记录决策");
             }}
+            onCreateMemory={async (input: {
+              scope: MemoryScope;
+              category: MemoryCategory;
+              title: string;
+              content: string;
+            }) => {
+              await api.createMemory(input);
+              await refresh();
+              showToast("已新增共享记忆");
+            }}
+            onDeleteMemory={async (id: string) => {
+              await api.deleteMemory(id);
+              await refresh();
+              showToast("已删除共享记忆");
+            }}
             onCopySnapshot={handleCopySnapshot}
           />
         )}
 
         {view === "calendar" && (
-          <CalendarLogsView
-            days={snapshot.calendar.days}
-            events={snapshot.calendar.events}
-            readableLogs={snapshot.recent_logs}
-            aiLogs={aiLogs}
+          <CalendarView
+            settings={settings}
             offline={offline}
+            onFetchRange={(start, end) => api.getCalendarDays(start, end)}
             onSetOverride={async (date: string, dayType: OverrideDayType, note: string) => {
               await api.setDayOverride(date, dayType, note);
               await refresh();
@@ -434,9 +440,17 @@ export function App() {
               await api.deleteEvent(id);
               await refresh();
             }}
+          />
+        )}
+
+        {view === "logs" && (
+          <LogsView
+            readableLogs={snapshot.recent_logs}
+            aiLogs={aiLogs}
+            offline={offline}
             onLoadAiLogs={async () => {
               if (offline) return;
-              const res = await api.getAiLogs({ limit: 40 });
+              const res = await api.getAiLogs({ limit: 60 });
               setAiLogs(res.logs);
             }}
           />
@@ -450,11 +464,7 @@ export function App() {
         projects={snapshot.projects}
         offline={offline}
         onClose={() => setActiveTask(null)}
-        onSave={async (id, updates) => {
-          await api.updateTask(id, updates);
-          await refresh();
-          showToast("已保存任务");
-        }}
+        onSave={handleUpdateTask}
         onDelete={async (id) => {
           await api.deleteTask(id);
           await refresh();
