@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  CollabDispatchStatusSchema,
+  CollabSourceSchema,
   CollabStageSchema,
   CollabVerdictSchema,
   EventTypeSchema,
@@ -35,7 +37,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.12.1",
+  version: "0.13.0",
 });
 
 // 1. Fast Global Snapshot
@@ -394,6 +396,7 @@ server.tool(
   {
     thread_id: z.string().optional(),
     mention: z.string().optional(),
+    source: z.enum(["ai", "im", "web", "mcp", "feishu", "wechat", "api"]).optional(),
     limit: z.number().int().min(1).max(200).optional().default(50),
   },
   async (params) => {
@@ -408,8 +411,10 @@ server.tool(
   {
     thread_id: z.string().optional().default("main"),
     sender: z.string().optional(),
+    source: CollabSourceSchema.optional().default("mcp"),
     content: z.string().min(1),
     stage: CollabStageSchema.optional().default("proposal"),
+    dispatch_status: CollabDispatchStatusSchema.optional(),
     verdict: CollabVerdictSchema.nullable().optional(),
     linked_task_id: z.string().nullable().optional(),
     actor: z.string().optional(),
@@ -419,6 +424,7 @@ server.tool(
       method: "POST",
       body: {
         ...args,
+        source: args.source ?? "mcp",
         sender: args.sender ?? args.actor ?? client.defaultActor,
         actor: args.actor ?? client.defaultActor,
       },

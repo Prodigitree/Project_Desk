@@ -206,6 +206,7 @@ const MCP_TOOLS = [
       properties: {
         thread_id: { type: "string" },
         mention: { type: "string" },
+        source: { type: "string", enum: ["ai", "im", "web", "mcp", "feishu", "wechat", "api"] },
         limit: { type: "number", default: 50 },
       },
     },
@@ -219,8 +220,10 @@ const MCP_TOOLS = [
       properties: {
         thread_id: { type: "string", default: "main" },
         sender: { type: "string" },
+        source: { type: "string", enum: ["web", "mcp", "feishu", "wechat", "api"], default: "mcp" },
         content: { type: "string" },
         stage: { type: "string", enum: ["proposal", "review", "action", "note"], default: "proposal" },
+        dispatch_status: { type: "string", enum: ["none", "pending", "in_progress", "review", "done"] },
         verdict: { type: "object" },
         linked_task_id: { type: "string" },
         actor: { type: "string" },
@@ -254,7 +257,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.12.1",
+      version: "0.13.0",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     })
@@ -278,7 +281,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.12.1" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.13.0" },
         },
       });
     }
@@ -382,11 +385,11 @@ export function createMcpRouter(appRef: {
             break;
           case "desk_list_collab":
             res = await callInternal(
-              `/api/v1/collab${buildQs(args, ["thread_id", "mention", "limit"])}`
+              `/api/v1/collab${buildQs(args, ["thread_id", "mention", "source", "limit"])}`
             );
             break;
           case "desk_post_collab":
-            res = await callInternal("/api/v1/collab", "POST", args);
+            res = await callInternal("/api/v1/collab", "POST", { source: "mcp", ...args });
             break;
           default:
             return c.json({

@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import type {
   AppSettings,
+  CollabDispatchStatus,
   CollabMessage,
+  CollabSource,
   CollabStage,
   ProjectGroup,
   ProjectWithDecisions,
@@ -27,13 +29,23 @@ interface CollabViewProps {
   projects: ProjectWithDecisions[];
   settings: AppSettings;
   offline: boolean;
-  onFetchMessages: (params?: { threadId?: string; mention?: string }) => Promise<CollabMessage[]>;
+  onFetchMessages: (params?: {
+    threadId?: string;
+    mention?: string;
+    source?: string;
+  }) => Promise<CollabMessage[]>;
   onPostMessage: (input: {
     thread_id: string;
     sender: string;
+    source?: CollabSource;
+    device_name?: string | null;
     content: string;
     stage: CollabStage;
   }) => Promise<CollabMessage>;
+  onUpdateMessage: (
+    id: string,
+    patch: { dispatch_status?: CollabDispatchStatus }
+  ) => Promise<CollabMessage>;
   onRunReview: (input: {
     thread_id: string;
     content: string;
@@ -104,6 +116,22 @@ function renderContentWithMentions(content: string) {
   );
 }
 
+const SOURCE_META: Record<string, { label: string; badge: string }> = {
+  feishu: { label: "飞书", badge: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300" },
+  wechat: { label: "微信", badge: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" },
+  mcp: { label: "MCP", badge: "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300" },
+  api: { label: "API", badge: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" },
+  web: { label: "Web", badge: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" },
+};
+
+const DISPATCH_OPTIONS = [
+  { value: "none", label: "无状态" },
+  { value: "pending", label: "待接单" },
+  { value: "in_progress", label: "进行中" },
+  { value: "review", label: "待验收" },
+  { value: "done", label: "已完成" },
+];
+
 export function CollabView({
   groups,
   projects,
@@ -111,6 +139,7 @@ export function CollabView({
   offline,
   onFetchMessages,
   onPostMessage,
+  onUpdateMessage,
   onRunReview,
   onDeleteMessage,
   onCreateTaskFromMsg,
@@ -120,6 +149,7 @@ export function CollabView({
 }: CollabViewProps) {
   const [threadId, setThreadId] = useState("main");
   const [mentionFilter, setMentionFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "ai" | "im">("all");
   const [messages, setMessages] = useState<CollabMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState("");
@@ -161,6 +191,7 @@ export function CollabView({
       const list = await onFetchMessages({
         threadId,
         mention: mentionFilter || undefined,
+        source: sourceFilter === "all" ? undefined : sourceFilter,
       });
       setMessages(list);
     } catch (err) {
@@ -168,7 +199,7 @@ export function CollabView({
     } finally {
       setLoading(false);
     }
-  }, [onFetchMessages, threadId, mentionFilter]);
+  }, [onFetchMessages, threadId, mentionFilter, sourceFilter]);
 
   useEffect(() => {
     void load();
@@ -188,6 +219,8 @@ export function CollabView({
       await onPostMessage({
         thread_id: threadId,
         sender: "human",
+        source: "web",
+        device_name: settings.deviceName,
         content: draft.trim(),
         stage,
       });
@@ -308,6 +341,28 @@ export function CollabView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800">
+            {(
+              [
+                ["all", "全部"],
+                ["ai", "AI 协作"],
+                ["im", "飞书 / 微信"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setSourceFilter(val)}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  sourceFilter === val
+                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100"
+                    : "text-slate-500"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <RoundedSelect
             value={threadId}
             onChange={setThreadId}
@@ -358,6 +413,14 @@ export function CollabView({
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {resolveActorLabel(m.sender, settings.actorProfiles)}
                   </span>
+                  {(() => {
+                    const src = SOURCE_META[m.source] ?? SOURCE_META.web;
+                    return (
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${src.badge}`}>
+                        {m.source === "web" && m.device_name ? m.device_name : src.label}
+                      </span>
+                    );
+                  })()}
                   <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${st.badge}`}>
                     {st.label}
                   </span>
@@ -365,6 +428,21 @@ export function CollabView({
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${rec.badge}`}>
                       {rec.label}
                     </span>
+                  )}
+                  {(m.mentions.length > 0 || m.linked_task_id || m.dispatch_status !== "none") && !offline && (
+                    <RoundedSelect
+                      size="xs"
+                      value={m.dispatch_status}
+                      onChange={async (v) => {
+                        const updated = await onUpdateMessage(m.id, {
+                          dispatch_status: v as CollabDispatchStatus,
+                        });
+                        setMessages((prev) =>
+                          prev.map((x) => (x.id === m.id ? updated : x))
+                        );
+                      }}
+                      options={DISPATCH_OPTIONS}
+                    />
                   )}
                   <span className="font-mono text-[10px] text-slate-400">
                     {formatDateTimeInTz(m.created_at, settings.timeZone, "short")}

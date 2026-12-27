@@ -65,6 +65,7 @@ describe("Project Desk API integration", () => {
     resolve(import.meta.dirname, "../migrations/0004_task_hierarchy.sql"),
     resolve(import.meta.dirname, "../migrations/0005_collab.sql"),
     resolve(import.meta.dirname, "../migrations/0006_user_settings.sql"),
+    resolve(import.meta.dirname, "../migrations/0007_collab_harness.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -383,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.12.1");
+    assert.equal(dump.version, "0.13.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -689,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.12.1");
+    assert.equal(exported.version, "0.13.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -822,5 +823,79 @@ describe("Project Desk API integration", () => {
     assert.equal(res.status, 200);
     const data = (await res.json()) as any;
     assert.equal(data.challenge, "chal-xyz-789");
+  });
+
+  it("supports collab harness dispatch_status PATCH and IM source mirroring", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    // Create default group
+    await app.request(
+      "/api/v1/groups",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Daily" }),
+      },
+      env
+    );
+
+    // 1. WeChat relay automatically mirrors into collab_messages with source=wechat
+    const relayRes = await app.request(
+      "/webhooks/wechat/relay",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "微信讨论同步测试",
+          raw_text: "Alice: 请同步确认进度",
+        }),
+      },
+      env
+    );
+    assert.equal(relayRes.status, 201);
+
+    // 2. Post AI proposal with @mention -> default dispatch_status=pending
+    const postRes = await app.request(
+      "/api/v1/collab",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sender: "human",
+          source: "web",
+          device_name: "Mac 桌面",
+          content: "@codex 跟进一下这个任务",
+        }),
+      },
+      env
+    );
+    assert.equal(postRes.status, 201);
+    const { message } = (await postRes.json()) as any;
+    assert.equal(message.dispatch_status, "pending");
+    assert.equal(message.device_name, "Mac 桌面");
+
+    // 3. Filter source=im returns only the mirrored WeChat message
+    const imRes = await app.request("/api/v1/collab?source=im", {}, env);
+    const imData = (await imRes.json()) as any;
+    assert.equal(imData.messages.length, 1);
+    assert.equal(imData.messages[0].source, "wechat");
+
+    // 4. PATCH updates dispatch_status
+    const patchRes = await app.request(
+      `/api/v1/collab/${message.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dispatch_status: "in_progress" }),
+      },
+      env
+    );
+    assert.equal(patchRes.status, 200);
+    const patched = (await patchRes.json()) as any;
+    assert.equal(patched.message.dispatch_status, "in_progress");
   });
 });

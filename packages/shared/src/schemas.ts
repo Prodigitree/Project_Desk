@@ -428,6 +428,18 @@ export type CollabStage = z.infer<typeof CollabStageSchema>;
 export const CollabRecommendationSchema = z.enum(["go", "revise", "defer", "drop"]);
 export type CollabRecommendation = z.infer<typeof CollabRecommendationSchema>;
 
+export const CollabSourceSchema = z.enum(["web", "mcp", "feishu", "wechat", "api"]);
+export type CollabSource = z.infer<typeof CollabSourceSchema>;
+
+export const CollabDispatchStatusSchema = z.enum([
+  "none",
+  "pending",
+  "in_progress",
+  "review",
+  "done",
+]);
+export type CollabDispatchStatus = z.infer<typeof CollabDispatchStatusSchema>;
+
 export const CollabVerdictSchema = z.object({
   rationality: z.string().default(""),
   feasibility: z.string().default(""),
@@ -441,8 +453,11 @@ export const CollabMessageSchema = z.object({
   id: z.string(),
   thread_id: z.string().default("main"),
   sender: z.string(),
+  source: CollabSourceSchema.default("web"),
+  device_name: z.string().nullable().default(null),
   mentions: z.array(z.string()).default([]),
   stage: CollabStageSchema.default("proposal"),
+  dispatch_status: CollabDispatchStatusSchema.default("none"),
   content: z.string(),
   verdict: CollabVerdictSchema.nullable().default(null),
   linked_task_id: z.string().nullable().default(null),
@@ -453,10 +468,20 @@ export type CollabMessage = z.infer<typeof CollabMessageSchema>;
 export const CreateCollabMessageInputSchema = z.object({
   thread_id: z.string().min(1).max(120).optional().default("main"),
   sender: z.string().min(1).max(64).default("human"),
+  source: CollabSourceSchema.optional().default("web"),
+  device_name: z.string().max(80).nullable().optional(),
   content: z.string().min(1).max(16000),
   stage: CollabStageSchema.optional().default("proposal"),
+  dispatch_status: CollabDispatchStatusSchema.optional(),
   mentions: z.array(z.string().min(1).max(64)).max(20).optional(),
   verdict: CollabVerdictSchema.nullable().optional(),
   linked_task_id: z.string().min(1).nullable().optional(),
+  ...LogMetaFields,
+});
+
+export const UpdateCollabMessageInputSchema = z.object({
+  dispatch_status: CollabDispatchStatusSchema.optional(),
+  linked_task_id: z.string().min(1).nullable().optional(),
+  stage: CollabStageSchema.optional(),
   ...LogMetaFields,
 });

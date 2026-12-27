@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   type CollabVerdict,
   CreateCollabMessageInputSchema,
+  UpdateCollabMessageInputSchema,
 } from "@project-desk/shared";
 import {
   type Env,
@@ -34,6 +35,7 @@ function extractMentions(content: string, explicit?: string[]): string[] {
 collabRouter.get("/", async (c) => {
   const threadId = c.req.query("thread_id")?.trim() || undefined;
   const mention = c.req.query("mention")?.trim().replace(/^@+/, "").toLowerCase() || undefined;
+  const sourceFilter = c.req.query("source")?.trim().toLowerCase() || undefined;
   const rawLimit = Number(c.req.query("limit") ?? "50");
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50;
 
@@ -43,6 +45,14 @@ collabRouter.get("/", async (c) => {
   if (threadId) {
     clauses.push(`thread_id = ?`);
     params.push(threadId);
+  }
+  if (sourceFilter === "ai") {
+    clauses.push(`source IN ('web', 'mcp', 'api')`);
+  } else if (sourceFilter === "im") {
+    clauses.push(`source IN ('feishu', 'wechat')`);
+  } else if (sourceFilter && ["web", "mcp", "feishu", "wechat", "api"].includes(sourceFilter)) {
+    clauses.push(`source = ?`);
+    params.push(sourceFilter);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
@@ -75,18 +85,23 @@ collabRouter.post("/", async (c) => {
   const now = nowIso();
   const mentions = extractMentions(input.content, input.mentions);
   const actor = input.actor ?? input.sender;
+  const dispatchStatus =
+    input.dispatch_status ?? (mentions.length > 0 ? "pending" : "none");
 
   await c.env.DB.prepare(
     `INSERT INTO collab_messages (
-       id, thread_id, sender, mentions_json, stage, content, verdict_json, linked_task_id, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
       input.thread_id,
       input.sender,
+      input.source ?? "web",
+      input.device_name ?? null,
       JSON.stringify(mentions),
       input.stage,
+      dispatchStatus,
       input.content,
       input.verdict ? JSON.stringify(input.verdict) : null,
       input.linked_task_id ?? null,
@@ -242,14 +257,16 @@ collabRouter.post("/review", async (c) => {
 
   await c.env.DB.prepare(
     `INSERT INTO collab_messages (
-       id, thread_id, sender, mentions_json, stage, content, verdict_json, linked_task_id, created_at
-     ) VALUES (?, ?, ?, ?, 'review', ?, ?, NULL, ?)`
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, 'api', ?, ?, 'review', ?, ?, ?, NULL, ?)`
   )
     .bind(
       id,
       input.thread_id,
       input.llm_model,
+      input.llm_model,
       JSON.stringify(mentions),
+      verdict.suggested_owners.length > 0 ? "pending" : "none",
       reply,
       JSON.stringify(verdict),
       now
@@ -273,6 +290,53 @@ collabRouter.post("/review", async (c) => {
   });
 
   return c.json({ message }, 201);
+});
+
+collabRouter.patch("/:id", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json().catch(() => null);
+  const parsed = UpdateCollabMessageInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid update payload", details: parsed.error.flatten() }, 400);
+  }
+  const existing = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  if (!existing) {
+    return c.json({ error: "Collab message not found" }, 404);
+  }
+  const before = mapCollabRow(existing as Record<string, unknown>);
+  const input = parsed.data;
+  const actor = input.actor ?? "human";
+
+  const nextDispatch = input.dispatch_status ?? before.dispatch_status;
+  const nextLinked =
+    input.linked_task_id !== undefined ? input.linked_task_id : before.linked_task_id;
+  const nextStage = input.stage ?? before.stage;
+
+  await c.env.DB.prepare(
+    `UPDATE collab_messages SET dispatch_status = ?, linked_task_id = ?, stage = ? WHERE id = ?`
+  )
+    .bind(nextDispatch, nextLinked, nextStage, id)
+    .run();
+
+  const updatedRow = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  const after = mapCollabRow(updatedRow as Record<string, unknown>);
+
+  await writeDualLog(c.env.DB, {
+    entityType: "collab",
+    entityId: id,
+    actor,
+    action: "collab.update",
+    summary: `更新协作消息状态 [${after.dispatch_status}]`,
+    before,
+    after,
+    context: input.context ?? null,
+  });
+
+  return c.json({ message: after });
 });
 
 collabRouter.delete("/:id", async (c) => {

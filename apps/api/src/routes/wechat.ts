@@ -229,6 +229,18 @@ async function syncWeComKfMessages(env: Env, callbackToken: string, openKfId: st
       after: task,
       context: { msgid: msgId, msgtype: msg.msgtype, open_kfid: openKfId },
     });
+    try {
+      const collabContent = transcript && transcript !== title ? `${title}\n${transcript}` : title;
+      await env.DB.prepare(
+        `INSERT INTO collab_messages (
+           id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+         ) VALUES (?, 'main', 'wechat', 'wechat', '微信客服', '[]', 'note', 'pending', ?, NULL, ?, ?)`
+      )
+        .bind(newId(), collabContent.slice(0, 8000), id, now)
+        .run();
+    } catch {
+      // Non-fatal
+    }
     created += 1;
   }
 
@@ -372,6 +384,21 @@ wechatRelayRouter.post("/relay", async (c) => {
       max_depth: parsed.max_depth,
     },
   });
+
+  try {
+    const collabContent = parsed.flat_transcript
+      ? `${task.title}\n${parsed.flat_transcript}`
+      : task.title;
+    await c.env.DB.prepare(
+      `INSERT INTO collab_messages (
+         id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+       ) VALUES (?, 'main', 'wechat', 'wechat', '微信中转', '[]', 'note', 'pending', ?, NULL, ?, ?)`
+    )
+      .bind(newId(), collabContent.slice(0, 8000), id, now)
+      .run();
+  } catch {
+    // Non-fatal
+  }
 
   return c.json({ ok: true, task, parsed }, 201);
 });

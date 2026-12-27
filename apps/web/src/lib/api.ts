@@ -1,7 +1,9 @@
 import type {
   AiLog,
   AppSettings,
+  CollabDispatchStatus,
   CollabMessage,
+  CollabSource,
   CollabStage,
   CollabVerdict,
   DayInfo,
@@ -269,10 +271,13 @@ export function createApiClient(settings: AppSettings) {
         method: "DELETE",
       }),
 
-    getCollabMessages: (params: { threadId?: string; mention?: string; limit?: number } = {}) => {
+    getCollabMessages: (
+      params: { threadId?: string; mention?: string; source?: string; limit?: number } = {}
+    ) => {
       const qs = new URLSearchParams();
       if (params.threadId) qs.set("thread_id", params.threadId);
       if (params.mention) qs.set("mention", params.mention);
+      if (params.source) qs.set("source", params.source);
       if (params.limit) qs.set("limit", String(params.limit));
       const s = qs.toString();
       return reqJson<{ messages: CollabMessage[] }>(`/api/v1/collab${s ? `?${s}` : ""}`);
@@ -281,14 +286,30 @@ export function createApiClient(settings: AppSettings) {
     postCollabMessage: (input: {
       thread_id?: string;
       sender: string;
+      source?: CollabSource;
+      device_name?: string | null;
       content: string;
       stage?: CollabStage;
+      dispatch_status?: CollabDispatchStatus;
       verdict?: CollabVerdict | null;
       linked_task_id?: string | null;
     }) =>
       reqJson<{ message: CollabMessage }>("/api/v1/collab", {
         method: "POST",
         body: { ...input, actor: input.sender },
+      }),
+
+    updateCollabMessage: (
+      id: string,
+      patch: {
+        dispatch_status?: CollabDispatchStatus;
+        linked_task_id?: string | null;
+        stage?: CollabStage;
+      }
+    ) =>
+      reqJson<{ message: CollabMessage }>(`/api/v1/collab/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: { ...patch, actor: "human" },
       }),
 
     runCollabReview: (input: {

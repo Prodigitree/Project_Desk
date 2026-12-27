@@ -302,5 +302,19 @@ feishuRouter.post("/", async (c) => {
     context: { event_id: eventId, message_id: messageId, message_type: messageType, sender },
   });
 
+  // Also mirror incoming Feishu message into the collaboration room timeline
+  try {
+    const collabContent = transcript && transcript !== title ? `${title}\n${transcript}` : title;
+    await c.env.DB.prepare(
+      `INSERT INTO collab_messages (
+         id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+       ) VALUES (?, 'main', 'feishu', 'feishu', '飞书机器人', '[]', 'note', 'pending', ?, NULL, ?, ?)`
+    )
+      .bind(newId(), collabContent.slice(0, 8000), id, now)
+      .run();
+  } catch {
+    // Non-fatal: keep webhook 200 response
+  }
+
   return c.json({ ok: true, task });
 });

@@ -1,6 +1,8 @@
 import type {
   AiLog,
+  CollabDispatchStatus,
   CollabMessage,
+  CollabSource,
   CollabStage,
   CollabVerdict,
   DayInfo,
@@ -59,7 +61,7 @@ export interface PendingRemindersResponse {
   reminders: PendingReminder[];
 }
 
-export type ViewKey = "table" | "collab" | "projects" | "calendar" | "logs";
+export type ViewKey = "table" | "collab" | "projects" | "calendar" | "logs" | "settings";
 
 export interface ActorProfile {
   id: string;
@@ -198,7 +200,9 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
 
 export type {
   AiLog,
+  CollabDispatchStatus,
   CollabMessage,
+  CollabSource,
   CollabStage,
   CollabVerdict,
   ReadableLog,

@@ -12,6 +12,8 @@ import {
   WifiOff,
   CheckCircle2,
   PanelRight,
+  Menu,
+  X,
 } from "lucide-react";
 import type {
   AiLog,
@@ -77,7 +79,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingReminders, setPendingReminders] = useState<PendingReminder[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -279,6 +281,7 @@ export function App() {
     { key: "projects", label: "项目与记忆", icon: FolderKanban },
     { key: "calendar", label: "日历", icon: CalendarDays },
     { key: "logs", label: "日志", icon: ScrollText },
+    { key: "settings", label: "设置", icon: Settings },
   ];
 
   if (widgetMode) {
@@ -305,114 +308,171 @@ export function App() {
     );
   }
 
-  return (
-    <div className="flex min-h-screen flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <img src="/icon.svg" alt="Project Desk" className="h-7 w-7 rounded-lg" />
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col justify-between p-4">
+      <div className="space-y-5">
+        {/* Brand */}
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2.5">
+            <img src="/icon.svg" alt="Project Desk" className="h-8 w-8 rounded-xl shadow-sm" />
             <div>
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
-                Daily: Project Desk
+                Project Desk
               </h1>
-              <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.12.1</span>
-                {todayInfo && (
-                  <>
-                    <span className="text-slate-600 dark:text-slate-300">
-                      今天 {todayInfo.date.slice(5)} {formatWeekdayZh(todayInfo.date)}
-                    </span>
-                    <span
-                      className={`rounded px-1.5 font-medium ${
-                        todayInfo.is_workday
-                          ? "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
-                          : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
-                      }`}
-                    >
-                      {todayInfo.is_workday ? "工作日" : "非工作日"}
-                      {todayInfo.label &&
-                      todayInfo.label !== "工作日" &&
-                      todayInfo.label !== "周末"
-                        ? ` · ${todayInfo.label}`
-                        : ""}
-                    </span>
-                  </>
-                )}
-              </div>
+              <span className="text-[11px] font-medium text-slate-400">v0.13.0</span>
             </div>
           </div>
-
-          <nav className="flex items-center gap-1 overflow-x-auto">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = view === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => setView(item.key)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setWidgetMode(true)}
-              title="切换桌面小组件预览"
-              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <PanelRight className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => void refresh()}
-              disabled={loading}
-              title="刷新同步"
-              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
-            <button
-              onClick={handleToggleTheme}
-              title="切换深浅色"
-              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              {settings.theme === "dark" ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
-            </button>
-            <button
-              onClick={() => setSettingsOpen(true)}
-              title="设置中心"
-              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            onClick={() => setMobileNavOpen(false)}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
-      </header>
 
-      {/* Offline read-only banner */}
-      {offline && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-          <WifiOff className="mr-1.5 inline h-3.5 w-3.5" />
-          当前离线，仅支持只读浏览。
-          {errorMsg ? ` ${errorMsg}` : ""}
+        {/* Today pill */}
+        {todayInfo && (
+          <div className="rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-900">
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+              {todayInfo.date.slice(5)} {formatWeekdayZh(todayInfo.date)}
+            </div>
+            <div className="mt-1 flex items-center gap-1.5">
+              <span
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  todayInfo.is_workday ? "bg-sky-500" : "bg-emerald-500"
+                }`}
+              />
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {todayInfo.is_workday ? "工作日" : "非工作日"}
+                {todayInfo.label &&
+                todayInfo.label !== "工作日" &&
+                todayInfo.label !== "周末"
+                  ? ` · ${todayInfo.label}`
+                  : ""}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Nav items */}
+        <nav className="space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = view === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => {
+                  setView(item.key);
+                  setMobileNavOpen(false);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition ${
+                  active
+                    ? "bg-slate-900 text-white shadow-sm dark:bg-slate-100 dark:text-slate-900"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-100"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom utilities */}
+      <div className="space-y-1 border-t border-slate-200/70 pt-3 dark:border-slate-800">
+        <button
+          onClick={() => setWidgetMode(true)}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
+        >
+          <PanelRight className="h-4 w-4" />
+          桌面小组件
+        </button>
+        <button
+          onClick={() => void refresh()}
+          disabled={loading}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          刷新同步
+        </button>
+        <button
+          onClick={handleToggleTheme}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
+        >
+          {settings.theme === "dark" ? (
+            <Sun className="h-4 w-4" />
+          ) : (
+            <Moon className="h-4 w-4" />
+          )}
+          {settings.theme === "dark" ? "浅色模式" : "深色模式"}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50/70 dark:bg-slate-950">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-60 shrink-0 border-r border-slate-200/80 bg-white lg:sticky lg:top-0 lg:block lg:h-screen dark:border-slate-800/80 dark:bg-slate-950">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 flex bg-slate-950/35 backdrop-blur-[1px] lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        >
+          <aside
+            className="h-full w-64 bg-white shadow-2xl dark:bg-slate-950"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {renderSidebarContent()}
+          </aside>
         </div>
       )}
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6">
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile Top Bar */}
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 py-2.5 backdrop-blur lg:hidden dark:border-slate-800 dark:bg-slate-950/90">
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setMobileNavOpen(true)}
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {navItems.find((n) => n.key === view)?.label ?? "Project Desk"}
+            </span>
+          </div>
+          {todayInfo && (
+            <span
+              className={`rounded-lg px-2 py-0.5 text-[11px] font-medium ${
+                todayInfo.is_workday
+                  ? "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+                  : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+              }`}
+            >
+              {formatWeekdayZh(todayInfo.date)} · {todayInfo.is_workday ? "工作日" : "非工作日"}
+            </span>
+          )}
+        </header>
+
+        {/* Offline read-only banner */}
+        {offline && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+            <WifiOff className="mr-1.5 inline h-3.5 w-3.5" />
+            当前离线，仅支持只读浏览。
+            {errorMsg ? ` ${errorMsg}` : ""}
+          </div>
+        )}
+
+        {/* Main Content */}
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
         {view === "table" && (
           <TaskTableView
             groups={snapshot.groups}
@@ -458,8 +518,22 @@ export function App() {
               await refresh();
               showToast("已存入共享记忆");
             }}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onUpdateMessage={async (id, patch) => {
+              const res = await api.updateCollabMessage(id, patch);
+              return res.message;
+            }}
+            onOpenSettings={() => setView("settings")}
             onNotify={showToast}
+          />
+        )}
+
+        {view === "settings" && (
+          <SettingsModal
+            open={true}
+            embedded={true}
+            settings={settings}
+            onClose={() => setView("table")}
+            onSave={handleSaveSettings}
           />
         )}
 
@@ -563,6 +637,7 @@ export function App() {
           />
         )}
       </main>
+      </div>
 
       {/* Slide-over detail drawer */}
       <TaskDrawer
@@ -586,13 +661,6 @@ export function App() {
           ]);
           return { readable: r.logs, ai: a.logs };
         }}
-      />
-
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        onClose={() => setSettingsOpen(false)}
-        onSave={handleSaveSettings}
       />
 
       <ReminderToast

@@ -23,7 +23,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.12.1";
+const CURRENT_VERSION = "0.13.0";
 
 type SettingsTab =
   | "appearance"
@@ -35,12 +35,19 @@ type SettingsTab =
 
 interface SettingsModalProps {
   open: boolean;
+  embedded?: boolean;
   settings: AppSettings;
   onClose: () => void;
   onSave: (next: AppSettings) => void;
 }
 
-export function SettingsModal({ open, settings, onClose, onSave }: SettingsModalProps) {
+export function SettingsModal({
+  open,
+  embedded = false,
+  settings,
+  onClose,
+  onSave,
+}: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>("appearance");
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [showToken, setShowToken] = useState(false);
@@ -209,55 +216,58 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
     }
   };
 
-  return (
+  const shell = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-[2px]"
-      onClick={onClose}
+      className={
+        embedded
+          ? "mx-auto flex min-h-[calc(100vh-4rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
+          : "flex h-[680px] max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      }
+      onClick={embedded ? undefined : (e) => e.stopPropagation()}
     >
-      <div
-        className="flex h-[620px] max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 px-6 py-4 dark:border-slate-800">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              设置中心
-            </h3>
-          </div>
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-200/80 px-6 py-4 dark:border-slate-800">
+        <div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            设置
+          </h3>
+        </div>
+        {!embedded && (
           <button
             onClick={onClose}
             className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
+        )}
+      </div>
 
-        <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
-          {/* Sidebar tabs */}
-          <aside className="flex gap-1 overflow-x-auto border-b border-slate-200/80 bg-slate-50/80 p-2.5 md:w-52 md:flex-col md:border-b-0 md:border-r dark:border-slate-800 dark:bg-slate-950/50">
-            {tabs.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => setTab(item.key)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                    active
-                      ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700"
-                      : "text-slate-600 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800/50"
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </aside>
+      <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
+        {/* Sidebar tabs */}
+        <aside className="flex gap-1 overflow-x-auto border-b border-slate-200/80 bg-slate-50/70 p-3 md:w-52 md:flex-col md:border-b-0 md:border-r dark:border-slate-800 dark:bg-slate-950/40">
+          {tabs.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => setTab(item.key)}
+                className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
+                  active
+                    ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700"
+                    : "text-slate-600 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800/50"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </aside>
 
-          {/* Content pane */}
-          <div className="scrollbar-thin flex-1 space-y-5 overflow-y-auto p-6 text-xs">
+        {/* Content pane */}
+        <div className="scrollbar-thin flex-1 overflow-y-auto p-6 md:p-8">
+          <div className="mx-auto max-w-3xl space-y-6 text-xs">
             {tab === "appearance" && (
               <>
                 <div>
@@ -582,6 +592,89 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
                         {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                     </div>
+                  </div>
+                </div>
+
+                {/* One-click desktop AI MCP guides */}
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900/50">
+                  <h4 className="font-semibold text-slate-800 dark:text-slate-200">
+                    桌面端 AI 接入配置
+                  </h4>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          key: "mcp_ag",
+                          label: "Antigravity",
+                          payload: JSON.stringify(
+                            {
+                              mcpServers: {
+                                "project-desk": {
+                                  command: "node",
+                                  args: ["D:/AI_Daily/06 Project Desk/packages/mcp-server/dist/index.js"],
+                                  env: {
+                                    PROJECT_DESK_API_URL: baseApi,
+                                    PROJECT_DESK_API_TOKEN: draft.apiToken || "<API_TOKEN>",
+                                    PROJECT_DESK_ACTOR: "antigravity",
+                                  },
+                                },
+                              },
+                            },
+                            null,
+                            2
+                          ),
+                        },
+                        {
+                          key: "mcp_codex",
+                          label: "Codex / ChatGPT",
+                          payload: JSON.stringify(
+                            {
+                              mcpServers: {
+                                "project-desk": {
+                                  command: "node",
+                                  args: ["D:/AI_Daily/06 Project Desk/packages/mcp-server/dist/index.js"],
+                                  env: {
+                                    PROJECT_DESK_API_URL: baseApi,
+                                    PROJECT_DESK_API_TOKEN: draft.apiToken || "<API_TOKEN>",
+                                    PROJECT_DESK_ACTOR: "codex",
+                                  },
+                                },
+                              },
+                            },
+                            null,
+                            2
+                          ),
+                        },
+                        {
+                          key: "mcp_gemini",
+                          label: "Gemini 远程 MCP",
+                          payload: JSON.stringify(
+                            {
+                              url: `${baseApi}/mcp`,
+                              headers: {
+                                Authorization: `Bearer ${draft.apiToken || "<API_TOKEN>"}`,
+                              },
+                            },
+                            null,
+                            2
+                          ),
+                        },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => void copyText(item.key, item.payload)}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <span>{item.label}</span>
+                        {copiedKey === item.key ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </>
@@ -999,26 +1092,39 @@ export function SettingsModal({ open, settings, onClose, onSave }: SettingsModal
             )}
           </div>
         </div>
+      </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200/80 px-6 py-3.5 dark:border-slate-800">
+      {/* Footer */}
+      <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-200/80 bg-white/95 px-6 py-3.5 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+        {!embedded && (
           <button
             onClick={onClose}
             className="rounded-xl px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 dark:text-slate-300"
           >
             取消
           </button>
-          <button
-            onClick={() => {
-              onSave(draft);
-              onClose();
-            }}
-            className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 dark:bg-sky-500 dark:text-slate-950"
-          >
-            保存设置
-          </button>
-        </div>
+        )}
+        <button
+          onClick={() => {
+            onSave(draft);
+            if (!embedded) onClose();
+          }}
+          className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 dark:bg-sky-500 dark:text-slate-950"
+        >
+          保存设置
+        </button>
       </div>
+    </div>
+  );
+
+  if (embedded) return shell;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      {shell}
     </div>
   );
 }
