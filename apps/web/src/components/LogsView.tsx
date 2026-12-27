@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Bot, Copy, Check, Search, User } from "lucide-react";
-import type { AiLog, ReadableLog } from "../lib/types";
+import type { AiLog, AppSettings, ReadableLog } from "../lib/types";
+import { resolveActorLabel } from "../lib/types";
+import { formatDateTimeInTz } from "../lib/time";
 
 interface LogsViewProps {
   readableLogs: ReadableLog[];
   aiLogs: AiLog[];
+  settings: AppSettings;
   offline: boolean;
   onLoadAiLogs: () => Promise<void>;
 }
@@ -21,6 +24,7 @@ function formatJson(raw: string | null | undefined): string {
 export function LogsView({
   readableLogs,
   aiLogs,
+  settings,
   offline,
   onLoadAiLogs,
 }: LogsViewProps) {
@@ -87,15 +91,18 @@ export function LogsView({
           </button>
         </div>
 
-        <div className="relative min-w-[220px] flex-1 max-w-sm">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="筛选操作者、动作或内容..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800"
-          />
-        </div>
+          <div className="relative min-w-[200px] flex-1 max-w-sm">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="筛选操作者、动作或内容..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800"
+            />
+          </div>
+          <span className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+            时区：{settings.timeZone}
+          </span>
       </div>
 
       {layer === "readable" ? (
@@ -113,11 +120,11 @@ export function LogsView({
               {filteredReadable.map((l) => (
                 <tr key={l.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                   <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">
-                    {l.created_at.replace("T", " ").slice(0, 19)}
+                    {formatDateTimeInTz(l.created_at, settings.timeZone, "full")}
                   </td>
                   <td className="px-3 py-2.5">
-                    <span className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                      {l.actor}
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                      {resolveActorLabel(l.actor, settings.actorProfiles)}
                     </span>
                   </td>
                   <td className="px-3 py-2.5 text-slate-500">{l.entity_type}</td>
@@ -161,10 +168,10 @@ export function LogsView({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/60">
                   <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                     <span className="text-slate-500">
-                      {l.created_at.replace("T", " ").slice(0, 19)}
+                      {formatDateTimeInTz(l.created_at, settings.timeZone, "full")}
                     </span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-sans font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                      {l.actor}
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 font-sans font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                      {resolveActorLabel(l.actor, settings.actorProfiles)}
                     </span>
                     <span className="font-semibold text-slate-900 dark:text-slate-100">
                       {l.action}

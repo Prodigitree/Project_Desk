@@ -1,4 +1,12 @@
-import type { AppSettings, SnapshotResponse } from "./types";
+import type { ActorProfile, AppSettings, SnapshotResponse } from "./types";
+
+const DEFAULT_ACTOR_PROFILES: ActorProfile[] = [
+  { id: "antigravity", label: "Antigravity", aliases: ["ag"] },
+  { id: "gemini", label: "Gemini", aliases: [] },
+  { id: "codex", label: "Codex", aliases: ["chatgpt", "gpt"] },
+  { id: "deepseek", label: "DeepSeek", aliases: ["ds"] },
+  { id: "human", label: "我自己", aliases: [] },
+];
 
 const SETTINGS_KEY = "project_desk_settings_v1";
 const SNAPSHOT_CACHE_KEY = "project_desk_snapshot_cache_v1";
@@ -28,6 +36,7 @@ export function loadSettings(): AppSettings {
     density: "comfortable",
     defaultView: "table",
     weekStartsOn: 1,
+    timeZone: "Asia/Shanghai",
     showHolidays: true,
     defaultLeaveNote: "请假",
     deviceId: makeDeviceId(),
@@ -37,7 +46,8 @@ export function loadSettings(): AppSettings {
     quietHoursEnabled: false,
     quietHoursStart: "23:00",
     quietHoursEnd: "08:00",
-    aiActors: ["antigravity", "gemini", "codex", "claude", "human"],
+    aiActors: DEFAULT_ACTOR_PROFILES.map((p) => p.id),
+    actorProfiles: DEFAULT_ACTOR_PROFILES,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -46,15 +56,18 @@ export function loadSettings(): AppSettings {
       return defaults;
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const profiles =
+      Array.isArray(parsed.actorProfiles) && parsed.actorProfiles.length > 0
+        ? parsed.actorProfiles
+        : defaults.actorProfiles;
     return {
       ...defaults,
       ...parsed,
       deviceId: parsed.deviceId || defaults.deviceId,
       weekStartsOn: parsed.weekStartsOn === 0 ? 0 : 1,
-      aiActors:
-        Array.isArray(parsed.aiActors) && parsed.aiActors.length > 0
-          ? parsed.aiActors
-          : defaults.aiActors,
+      timeZone: parsed.timeZone || "Asia/Shanghai",
+      actorProfiles: profiles,
+      aiActors: profiles.map((p) => p.id),
     };
   } catch {
     return defaults;

@@ -273,7 +273,7 @@ export function App() {
                 Daily: Project Desk
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>v0.8.0</span>
+                <span>v0.9.0</span>
                 {todayInfo && (
                   <span
                     className={`rounded px-1.5 font-medium ${
@@ -448,6 +448,7 @@ export function App() {
           <LogsView
             readableLogs={snapshot.recent_logs}
             aiLogs={aiLogs}
+            settings={settings}
             offline={offline}
             onLoadAiLogs={async () => {
               if (offline) return;

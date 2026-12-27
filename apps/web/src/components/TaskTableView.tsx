@@ -13,7 +13,9 @@ import {
   Search,
 } from "lucide-react";
 import type { AppSettings, ProjectGroup, Task } from "../lib/types";
-import { PRIORITY_META, RECURRENCE_LABELS, STATUS_META } from "../lib/types";
+import { PRIORITY_META, RECURRENCE_LABELS, STATUS_META, resolveActorLabel } from "../lib/types";
+import { formatDateTimeInTz } from "../lib/time";
+import { RoundedSelect } from "./RoundedSelect";
 import type { Project, TaskPriority, TaskStatus } from "@project-desk/shared";
 
 interface TaskTableViewProps {
@@ -244,9 +246,13 @@ export function TaskTableView({
         }).tasks.push(t);
       } else if (groupBy === "owner") {
         const owner = t.owner_ai || "未分配";
-        ensureBucket(`o:${owner}`, t.owner_ai ? `@${t.owner_ai}` : "未分配", {
-          defaultOwnerAi: t.owner_ai,
-        }).tasks.push(t);
+        ensureBucket(
+          `o:${owner}`,
+          t.owner_ai ? resolveActorLabel(t.owner_ai, settings.actorProfiles) : "未分配",
+          {
+            defaultOwnerAi: t.owner_ai,
+          }
+        ).tasks.push(t);
       } else if (groupBy === "status") {
         ensureBucket(`s:${t.status}`, STATUS_META[t.status].label, {
           defaultStatus: t.status,
@@ -383,55 +389,54 @@ export function TaskTableView({
               仅看主框架
             </button>
 
-            <select
+            <RoundedSelect
               value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value as GroupBy)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="project">分组：按项目</option>
-              <option value="group">分组：按项目组</option>
-              <option value="owner">分组：按主责 AI</option>
-              <option value="status">分组：按状态</option>
-              <option value="none">分组：不分组</option>
-            </select>
+              onChange={(v) => setGroupBy(v as GroupBy)}
+              options={[
+                { value: "project", label: "分组：按项目" },
+                { value: "group", label: "分组：按项目组" },
+                { value: "owner", label: "分组：按主责 AI" },
+                { value: "status", label: "分组：按状态" },
+                { value: "none", label: "分组：不分组" },
+              ]}
+            />
 
-            <select
+            <RoundedSelect
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="open">状态：未完成</option>
-              <option value="all">状态：全部</option>
-              <option value="in_progress">仅进行中</option>
-              <option value="blocked">仅已阻塞</option>
-              <option value="inbox">仅收集箱</option>
-              <option value="done">仅已完成</option>
-            </select>
+              onChange={(v) => setStatusFilter(v as StatusFilter)}
+              options={[
+                { value: "open", label: "状态：未完成" },
+                { value: "all", label: "状态：全部" },
+                { value: "in_progress", label: "仅进行中" },
+                { value: "blocked", label: "仅已阻塞" },
+                { value: "inbox", label: "仅收集箱" },
+                { value: "done", label: "仅已完成" },
+              ]}
+            />
 
-            <select
+            <RoundedSelect
               value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="all">AI：全部</option>
-              <option value="none">未分配</option>
-              {ownerOptions.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
+              onChange={setOwnerFilter}
+              options={[
+                { value: "all", label: "AI：全部" },
+                { value: "none", label: "未分配" },
+                ...ownerOptions.map((o) => ({
+                  value: o,
+                  label: resolveActorLabel(o, settings.actorProfiles),
+                })),
+              ]}
+            />
 
-            <select
+            <RoundedSelect
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortBy)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="order">排序：框架顺序</option>
-              <option value="priority">排序：优先级</option>
-              <option value="updated">排序：最近更新</option>
-              <option value="due">排序：截止时间</option>
-            </select>
+              onChange={(v) => setSortBy(v as SortBy)}
+              options={[
+                { value: "order", label: "排序：框架顺序" },
+                { value: "priority", label: "排序：优先级" },
+                { value: "updated", label: "排序：最近更新" },
+                { value: "due", label: "排序：截止时间" },
+              ]}
+            />
 
             <div className="relative">
               <button
@@ -696,7 +701,7 @@ export function TaskTableView({
                                 <option value="">-</option>
                                 {ownerOptions.map((o) => (
                                   <option key={o} value={o}>
-                                    {o}
+                                    {resolveActorLabel(o, settings.actorProfiles)}
                                   </option>
                                 ))}
                               </select>
@@ -740,7 +745,7 @@ export function TaskTableView({
 
                           {visibleCols.due && (
                             <td className={`px-2 text-[11px] text-slate-500 dark:text-slate-400 ${rowPy}`}>
-                              {task.due_at ? task.due_at.replace("T", " ").slice(5, 16) : ""}
+                              {task.due_at ? formatDateTimeInTz(task.due_at, settings.timeZone, "short") : ""}
                               {task.recurrence_rule && (
                                 <span className="ml-1 inline-flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
                                   <Repeat className="h-2.5 w-2.5" />

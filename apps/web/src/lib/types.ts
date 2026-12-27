@@ -58,18 +58,38 @@ export interface PendingRemindersResponse {
 
 export type ViewKey = "table" | "projects" | "calendar" | "logs";
 
+export interface ActorProfile {
+  id: string;
+  label: string;
+  aliases: string[];
+}
+
+export function resolveActorLabel(
+  rawActor: string | null | undefined,
+  profiles: readonly ActorProfile[]
+): string {
+  if (!rawActor) return "";
+  const lower = rawActor.trim().toLowerCase();
+  for (const p of profiles) {
+    if (p.id.toLowerCase() === lower) return p.label;
+    if (p.aliases.some((a) => a.toLowerCase() === lower)) return p.label;
+  }
+  return rawActor;
+}
+
 export interface AppSettings {
-  // 连接与同步
-  apiUrl: string;
-  apiToken: string;
   // 外观与阅读
   theme: "light" | "dark" | "system";
   density: "comfortable" | "normal" | "compact";
   defaultView: ViewKey;
-  // 日历与工作日
+  // 日历与时区
   weekStartsOn: 1 | 0; // 1 = 周一（默认）, 0 = 周日
+  timeZone: string; // 默认 Asia/Shanghai
   showHolidays: boolean;
   defaultLeaveNote: string;
+  // AI 协作身份（含别名映射，仅存本地浏览器）
+  aiActors: string[];
+  actorProfiles: ActorProfile[];
   // 提醒与设备
   deviceId: string;
   deviceName: string;
@@ -78,8 +98,9 @@ export interface AppSettings {
   quietHoursEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
-  // AI 协作身份
-  aiActors: string[];
+  // 连接与同步
+  apiUrl: string;
+  apiToken: string;
 }
 
 export const STATUS_META: Record<

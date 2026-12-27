@@ -7,6 +7,8 @@ import {
 } from "lucide-react";
 import type { AppSettings, DayInfo, ScheduleEvent } from "../lib/types";
 import { EVENT_TYPE_LABELS } from "../lib/types";
+import { formatDateTimeInTz, todayYmdInTz } from "../lib/time";
+import { RoundedSelect } from "./RoundedSelect";
 import type { EventType, OverrideDayType } from "@project-desk/shared";
 
 interface CalendarViewProps {
@@ -63,7 +65,7 @@ export function CalendarView({
   const [evTime, setEvTime] = useState("10:00");
   const [evNotes, setEvNotes] = useState("");
 
-  const todayStr = toYmd(new Date());
+  const todayStr = todayYmdInTz(settings.timeZone);
 
   const { startStr, endStr, headerTitle } = useMemo(() => {
     if (mode === "two_weeks") {
@@ -247,7 +249,7 @@ export function CalendarView({
                       key={ev.id}
                       className="truncate rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
                     >
-                      {ev.start_at.slice(11, 16)} {ev.title}
+                      {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")} {ev.title}
                     </div>
                   ))}
                 </div>
@@ -266,16 +268,16 @@ export function CalendarView({
           </h3>
           {!offline ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select
+              <RoundedSelect
                 value={overrideType}
-                onChange={(e) => setOverrideType(e.target.value as OverrideDayType)}
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="leave">请假（非工作日）</option>
-                <option value="workday">工作日</option>
-                <option value="rest">休息</option>
-                <option value="holiday">节假日</option>
-              </select>
+                onChange={(v) => setOverrideType(v as OverrideDayType)}
+                options={[
+                  { value: "leave", label: "请假（非工作日）" },
+                  { value: "workday", label: "工作日" },
+                  { value: "rest", label: "休息" },
+                  { value: "holiday", label: "节假日" },
+                ]}
+              />
               <input
                 value={overrideNote}
                 onChange={(e) => setOverrideNote(e.target.value)}
@@ -323,7 +325,7 @@ export function CalendarView({
                     {EVENT_TYPE_LABELS[ev.event_type] ?? ev.event_type}
                   </span>
                   <span className="font-medium text-slate-900 dark:text-slate-100">
-                    {ev.start_at.slice(11, 16)} {ev.title}
+                    {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")} {ev.title}
                   </span>
                   {ev.notes && (
                     <p className="mt-0.5 text-[11px] text-slate-500">{ev.notes}</p>
@@ -370,16 +372,16 @@ export function CalendarView({
                 placeholder="新增当天日程..."
                 className="flex-1 min-w-[120px] rounded-lg border border-slate-200 px-2.5 py-1.5 outline-none dark:border-slate-700 dark:bg-slate-800"
               />
-              <select
+              <RoundedSelect
                 value={evType}
-                onChange={(e) => setEvType(e.target.value as EventType)}
-                className="rounded-lg border border-slate-200 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="meeting">会议</option>
-                <option value="exam">考试</option>
-                <option value="milestone">节点</option>
-                <option value="other">其他</option>
-              </select>
+                onChange={(v) => setEvType(v as EventType)}
+                options={[
+                  { value: "meeting", label: "会议" },
+                  { value: "exam", label: "考试" },
+                  { value: "milestone", label: "节点" },
+                  { value: "other", label: "其他" },
+                ]}
+              />
               <input
                 type="time"
                 value={evTime}
