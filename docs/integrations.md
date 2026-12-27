@@ -4,7 +4,18 @@
 
 ---
 
-## 1. 飞书机器人接入（默认归入 `Wanyou` 项目组）
+## 1. 飞书机器人接入
+
+### 方式 A：官方长连接（WebSocket，免公网域名，推荐本地/VPS 运行）
+1. 在 Project Desk「设置 → 微信 / 飞书」填好 `App ID`、`App Secret`、`默认归属项目组` 并保存。
+2. 构建并启动长连接桥接器（自动从私有 D1 拉取凭证，收到消息同时写入收集箱与协作讨论室，并在飞书侧回复极简回执）：
+   ```powershell
+   $env:PROJECT_DESK_API_TOKEN="<API_TOKEN>"
+   npm run start:feishu
+   ```
+3. 在飞书开放平台 → **事件与回调** 选择 **「使用长连接接收事件」** 并保存，订阅 `im.message.receive_v1` 并发布应用版本。
+
+### 方式 B：Webhook 回调（零常驻进程，适合 Cloudflare / 自定义域名）
 
 1. 在飞书开放平台创建一个**自建应用 / 机器人**，开通权限：`im:message`、`im:message:readonly`。
 2. 在「事件与回调」里填入回调地址：

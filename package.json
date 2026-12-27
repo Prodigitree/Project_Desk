@@ -1,6 +1,6 @@
 {
   "name": "project-desk",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "private": true,
   "description": "Daily: Project Desk — Human + Multi-AI Collaborative Task & Project Sync Hub",
   "workspaces": [
@@ -8,11 +8,12 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace @project-desk/shared run build && npm --workspace @project-desk/mcp-server run build && npm --workspace @project-desk/web run build",
-    "typecheck": "npm --workspace @project-desk/shared run typecheck && npm --workspace @project-desk/api run typecheck && npm --workspace @project-desk/mcp-server run typecheck && npm --workspace @project-desk/web run typecheck",
+    "build": "npm --workspace @project-desk/shared run build && npm --workspace @project-desk/mcp-server run build && npm --workspace @project-desk/feishu-bridge run build && npm --workspace @project-desk/web run build",
+    "typecheck": "npm --workspace @project-desk/shared run typecheck && npm --workspace @project-desk/api run typecheck && npm --workspace @project-desk/mcp-server run typecheck && npm --workspace @project-desk/feishu-bridge run typecheck && npm --workspace @project-desk/web run typecheck",
     "test": "npm --workspace @project-desk/shared run test && npm --workspace @project-desk/api run test",
     "dev:api": "npm --workspace @project-desk/api run dev",
-    "dev:web": "npm --workspace @project-desk/web run dev"
+    "dev:web": "npm --workspace @project-desk/web run dev",
+    "start:feishu": "npm --workspace @project-desk/feishu-bridge run start"
   },
   "engines": {
     "node": ">=22.0.0"

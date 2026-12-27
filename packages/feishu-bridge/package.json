@@ -1,0 +1,22 @@
+{
+  "name": "@project-desk/feishu-bridge",
+  "version": "0.14.0",
+  "type": "module",
+  "bin": {
+    "project-desk-feishu-bridge": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.42.0",
+    "@project-desk/shared": "0.14.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  }
+}
