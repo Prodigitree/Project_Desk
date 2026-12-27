@@ -447,7 +447,7 @@ export function TaskTableView({
                 列
               </button>
               {colMenuOpen && (
-                <div className="absolute right-0 top-9 z-20 w-40 rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                <div className="absolute right-0 top-9 z-20 w-40 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
                   {(
                     [
                       ["priority", "优先级"],
@@ -667,64 +667,70 @@ export function TaskTableView({
                           </td>
 
                           <td className={`px-2 ${rowPy}`}>
-                            <select
+                            <RoundedSelect
+                              size="xs"
                               disabled={offline}
                               value={task.status}
-                              onChange={(e) =>
+                              onChange={(v) =>
                                 void onUpdateTask(task.id, {
-                                  status: e.target.value as TaskStatus,
+                                  status: v as TaskStatus,
                                 })
                               }
-                              className={`rounded-md px-2 py-1 text-[11px] font-medium outline-none ${STATUS_META[task.status].badge}`}
-                            >
-                              <option value="inbox">收集箱</option>
-                              <option value="todo">待办</option>
-                              <option value="in_progress">进行中</option>
-                              <option value="blocked">已阻塞</option>
-                              <option value="review">待验收</option>
-                              <option value="done">已完成</option>
-                            </select>
+                              buttonClassName={`border-transparent shadow-none ${STATUS_META[task.status].badge}`}
+                              options={[
+                                { value: "inbox", label: "收集箱" },
+                                { value: "todo", label: "待办" },
+                                { value: "in_progress", label: "进行中" },
+                                { value: "blocked", label: "已阻塞" },
+                                { value: "review", label: "待验收" },
+                                { value: "done", label: "已完成" },
+                              ]}
+                            />
                           </td>
 
                           {visibleCols.owner && (
                             <td className={`px-2 ${rowPy}`}>
-                              <select
+                              <RoundedSelect
+                                size="xs"
+                                className="w-full"
                                 disabled={offline}
                                 value={task.owner_ai ?? ""}
-                                onChange={(e) =>
+                                onChange={(v) =>
                                   void onUpdateTask(task.id, {
-                                    owner_ai: e.target.value || null,
+                                    owner_ai: v || null,
                                   })
                                 }
-                                className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-slate-700 outline-none hover:border-slate-200 focus:border-sky-500 dark:text-slate-300 dark:hover:border-slate-700"
-                              >
-                                <option value="">-</option>
-                                {ownerOptions.map((o) => (
-                                  <option key={o} value={o}>
-                                    {resolveActorLabel(o, settings.actorProfiles)}
-                                  </option>
-                                ))}
-                              </select>
+                                buttonClassName="border-transparent bg-transparent text-slate-700 shadow-none hover:border-slate-200 dark:text-slate-300 dark:hover:border-slate-700"
+                                options={[
+                                  { value: "", label: "-" },
+                                  ...ownerOptions.map((o) => ({
+                                    value: o,
+                                    label: resolveActorLabel(o, settings.actorProfiles),
+                                  })),
+                                ]}
+                              />
                             </td>
                           )}
 
                           {visibleCols.priority && (
                             <td className={`px-2 ${rowPy}`}>
-                              <select
+                              <RoundedSelect
+                                size="xs"
                                 disabled={offline}
                                 value={task.priority}
-                                onChange={(e) =>
+                                onChange={(v) =>
                                   void onUpdateTask(task.id, {
-                                    priority: e.target.value as TaskPriority,
+                                    priority: v as TaskPriority,
                                   })
                                 }
-                                className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium outline-none ${PRIORITY_META[task.priority].badge}`}
-                              >
-                                <option value="p0">P0</option>
-                                <option value="p1">P1</option>
-                                <option value="p2">P2</option>
-                                <option value="p3">P3</option>
-                              </select>
+                                buttonClassName={`border-transparent shadow-none ${PRIORITY_META[task.priority].badge}`}
+                                options={[
+                                  { value: "p0", label: "P0" },
+                                  { value: "p1", label: "P1" },
+                                  { value: "p2", label: "P2" },
+                                  { value: "p3", label: "P3" },
+                                ]}
+                              />
                             </td>
                           )}
 
