@@ -224,7 +224,7 @@ export function TaskDrawer({
                 value={ownerAi}
                 disabled={offline}
                 onChange={(e) => setOwnerAi(e.target.value)}
-                placeholder="gemini / codex / claude"
+                placeholder="antigravity / gemini / codex / claude / human"
                 className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
               />
             </div>

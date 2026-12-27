@@ -4,7 +4,7 @@ import type { AppSettings } from "../lib/types";
 import { createApiClient } from "../lib/api";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.4.1";
+const CURRENT_VERSION = "0.4.2";
 
 interface SettingsModalProps {
   open: boolean;

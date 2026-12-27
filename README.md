@@ -1,4 +1,4 @@
-# Daily: Project Desk (v0.4.1)
+# Daily: Project Desk (v0.4.2)
 
 面向 **「人 + 多 AI 协同」** 的轻量任务与项目同步中枢。
 
@@ -56,12 +56,14 @@ npm run dev:web
       "env": {
         "PROJECT_DESK_API_URL": "http://127.0.0.1:8787",
         "PROJECT_DESK_API_TOKEN": "",
-        "PROJECT_DESK_ACTOR": "gemini"
+        "PROJECT_DESK_ACTOR": "antigravity"
       }
     }
   }
 }
 ```
+
+> `PROJECT_DESK_ACTOR` 建议按实际调用端区分填写（例如 `antigravity`、`gemini`、`codex`、`claude`），避免混淆不同端的操作记录。
 
 ## 部署到 Cloudflare（Workers + D1 + Pages）
 

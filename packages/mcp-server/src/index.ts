@@ -31,7 +31,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.4.1",
+  version: "0.4.2",
 });
 
 // 1. Fast Global Snapshot
@@ -76,7 +76,7 @@ server.tool(
     name: z.string().min(1).max(80).describe("项目组名称，中英或拼音均可"),
     description: z.string().max(500).optional(),
     color: z.string().max(32).optional(),
-    actor: z.string().optional().describe("操作者标识，例如 codex / gemini / claude"),
+    actor: z.string().optional().describe("操作者标识，例如 antigravity / gemini / codex / claude"),
   },
   async (args) => {
     const data = await client.requestJson("/api/v1/groups", {
@@ -179,7 +179,7 @@ server.tool(
     title: z.string().min(1).max(160).describe("短标题，动词开头"),
     status: TaskStatusSchema.optional().default("todo"),
     priority: TaskPrioritySchema.optional().default("p2"),
-    owner_ai: z.string().nullable().optional().describe("主责 AI，例如 gemini / codex / claude / human"),
+    owner_ai: z.string().nullable().optional().describe("主责 AI，例如 antigravity / gemini / codex / claude / human"),
     next_action: z.string().max(300).optional().describe("一句话下一步动作"),
     blocker: z.string().max(300).optional().describe("一句话当前卡点（如有）"),
     detail_notes: z.string().max(10000).optional().describe("折叠存放的详细背景或分析"),
