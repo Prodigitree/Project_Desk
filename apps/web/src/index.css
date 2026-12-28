@@ -11,6 +11,23 @@
   --desk-muted: 100 116 139;
   --desk-accent: 15 23 42;
   --desk-accent-fg: 255 255 255;
+  --desk-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+:root[data-font="system"] {
+  --desk-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+:root[data-font="sans"] {
+  --desk-font-family: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+:root[data-font="serif"] {
+  --desk-font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+}
+
+:root[data-font="mono"] {
+  --desk-font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .dark {
@@ -31,6 +48,7 @@
     min-height: 100%;
     background-color: rgb(var(--desk-bg));
     color: rgb(var(--desk-ink));
+    font-family: var(--desk-font-family);
   }
 
   body {

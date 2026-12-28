@@ -14,7 +14,7 @@ const ILINK_APP_ID = "bot";
 // 2.4.10 -> (2 << 16) | (4 << 8) | 10 = 132106
 const ILINK_APP_CLIENT_VERSION = 132106;
 const CHANNEL_VERSION = "2.4.10";
-const BOT_AGENT = "ProjectDesk/0.25.1";
+const BOT_AGENT = "ProjectDesk/0.25.3";
 const LONG_POLL_TIMEOUT_MS = 35_000;
 const API_TIMEOUT_MS = 15_000;
 const MAX_SEEN_IDS = 500;
@@ -406,13 +406,24 @@ async function runLogin(stateFile: string): Promise<void> {
   }
 }
 
-function decryptIlinkMedia(buf: Buffer, aesKeyStr?: string): Buffer {
-  if (!aesKeyStr?.trim()) return buf;
+function decryptIlinkMedia(buf: Buffer, aesKeyStr: string): Buffer {
   const raw = aesKeyStr.trim();
-  const key = /^[0-9a-fA-F]{32}$/.test(raw)
-    ? Buffer.from(raw, "hex")
-    : Buffer.from(raw, "base64").subarray(0, 16);
-  if (key.length !== 16) return buf;
+  let key: Buffer;
+  if (/^[0-9a-fA-F]{32}$/.test(raw)) {
+    key = Buffer.from(raw, "hex");
+  } else {
+    const decoded = Buffer.from(raw, "base64");
+    if (decoded.length === 16) {
+      key = decoded;
+    } else if (decoded.length === 32 && /^[0-9a-fA-F]{32}$/.test(decoded.toString("ascii"))) {
+      key = Buffer.from(decoded.toString("ascii"), "hex");
+    } else {
+      throw new Error(`Unsupported aes_key length: decoded=${decoded.length}`);
+    }
+  }
+  if (key.length !== 16) {
+    throw new Error(`Invalid AES-128 key length: ${key.length}`);
+  }
   const decipher = crypto.createDecipheriv("aes-128-ecb", key, null);
   decipher.setAutoPadding(true);
   return Buffer.concat([decipher.update(buf), decipher.final()]);
@@ -432,13 +443,21 @@ async function downloadIlinkMedia(media?: IlinkMediaRef, aeskeyFallback?: string
     const res = await fetch(targetUrl, { signal: controller.signal });
     if (!res.ok) return null;
     const raw = Buffer.from(await res.arrayBuffer());
-    const key = media.aes_key || aeskeyFallback;
-    if (!key) return raw;
-    try {
-      return decryptIlinkMedia(raw, key);
-    } catch {
-      return raw;
+    const candidates = Array.from(
+      new Set([aeskeyFallback?.trim(), media.aes_key?.trim()].filter((k): k is string => Boolean(k)))
+    );
+    if (candidates.length === 0) return raw;
+    for (const key of candidates) {
+      try {
+        return decryptIlinkMedia(raw, key);
+      } catch {
+        // try next candidate key format
+      }
     }
+    console.warn(
+      `[wechat-clawbot] 媒体 AES 解密失败 (bytes=${raw.byteLength}, keys=${candidates.length}, magic=${raw.subarray(0, 4).toString("hex")})`
+    );
+    return raw;
   } catch {
     return null;
   } finally {
@@ -563,13 +582,31 @@ async function transcribeVoiceOnDesk(params: {
   }
 }
 
+function stripHtmlToText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 async function extractMessageWithMedia(
   msg: WeixinMessage,
   apiUrl: string,
   apiToken: string
-): Promise<{ text: string; attachments: RelayAttachment[]; needsVoiceText: boolean }> {
+): Promise<{ text: string; attachments: RelayAttachment[]; needsVoiceText: boolean; summary: string }> {
   const parts: string[] = [];
   const attachments: RelayAttachment[] = [];
+  const summaryParts: string[] = [];
   let needsVoiceText = false;
 
   for (const item of msg.item_list ?? []) {
@@ -577,11 +614,15 @@ async function extractMessageWithMedia(
     switch (item.type) {
       case 1:
         if (item.text_item?.text?.trim()) {
-          parts.push(`${prefix}${item.text_item.text.trim()}`);
+          const cleanText = item.text_item.text.trim();
+          parts.push(`${prefix}${cleanText}`);
+          const snippet = cleanText.replace(/\s+/g, " ").slice(0, 20);
+          summaryParts.push(cleanText.length > 20 ? `「${snippet}…」` : `「${snippet}」`);
         }
         break;
       case 2: {
         parts.push(`${prefix}[图片消息]`);
+        summaryParts.push("图片");
         const buf = await downloadIlinkMedia(item.image_item?.media, item.image_item?.aeskey);
         if (buf) {
           const url = await uploadMediaToDesk({
@@ -618,6 +659,7 @@ async function extractMessageWithMedia(
           }
         }
         parts.push(`${prefix}${transcript || "[语音消息]"}`);
+        summaryParts.push(transcript ? `语音「${transcript.slice(0, 16)}」` : "语音消息");
         break;
       }
       case 4: {
@@ -625,12 +667,20 @@ async function extractMessageWithMedia(
         const buf = await downloadIlinkMedia(item.file_item?.media, item.file_item?.aeskey);
         if (buf && fileName.toLowerCase().endsWith(".zip") && /聊天记录/.test(fileName)) {
           const entries = extractZipEntries(buf);
+          if (entries.length === 0) {
+            console.warn(
+              `[wechat-clawbot] ZIP 解压为空 (${fileName}, bytes=${buf.length}, magic=${buf.subarray(0, 4).toString("hex")})`
+            );
+          }
           const zipTexts: string[] = [];
           let uploadedCount = 0;
           for (const entry of entries) {
             const lower = entry.name.toLowerCase();
             if (/\.(txt|json|xml|md)$/i.test(lower)) {
               const snippet = entry.data.toString("utf8").trim();
+              if (snippet) zipTexts.push(snippet.slice(0, 6000));
+            } else if (/\.(html?|xhtml)$/i.test(lower)) {
+              const snippet = stripHtmlToText(entry.data.toString("utf8"));
               if (snippet) zipTexts.push(snippet.slice(0, 6000));
             } else if (/\.(png|jpe?g|gif|webp|mp4|mov)$/i.test(lower) && uploadedCount < 6) {
               const mime = guessMime(entry.name);
@@ -653,6 +703,11 @@ async function extractMessageWithMedia(
               }
             }
           }
+          if (entries.length > 0 && (zipTexts.length > 0 || uploadedCount > 0)) {
+            summaryParts.push(`${fileName}（已拆解 ${entries.length} 项）`);
+          } else {
+            summaryParts.push(`${fileName}（未解析到内容）`);
+          }
           parts.push(
             zipTexts.length > 0
               ? `${prefix}${zipTexts.join("\n")}`
@@ -660,6 +715,7 @@ async function extractMessageWithMedia(
           );
         } else {
           parts.push(`${prefix}[文件: ${fileName}]`);
+          summaryParts.push(fileName);
           if (buf) {
             const mime = guessMime(fileName);
             const url = await uploadMediaToDesk({
@@ -690,6 +746,7 @@ async function extractMessageWithMedia(
       }
       case 5: {
         parts.push(`${prefix}[视频消息]`);
+        summaryParts.push("视频");
         const buf = await downloadIlinkMedia(item.video_item?.media, item.video_item?.aeskey);
         if (buf) {
           const url = await uploadMediaToDesk({
@@ -709,7 +766,11 @@ async function extractMessageWithMedia(
         break;
     }
   }
-  return { text: parts.join("\n").trim(), attachments, needsVoiceText };
+  const text = parts.join("\n").trim();
+  const summary =
+    summaryParts.join(" + ").trim() ||
+    (text.replace(/\s+/g, " ").slice(0, 20) || "消息");
+  return { text, attachments, needsVoiceText, summary };
 }
 
 async function relayToProjectDesk(params: {
@@ -782,8 +843,6 @@ async function sendWechatReply(params: {
 async function runDaemon(stateFile: string): Promise<void> {
   const apiUrl = (process.env.PROJECT_DESK_API_URL || "https://desk.prodigitree.cc").trim();
   const apiToken = (process.env.PROJECT_DESK_API_TOKEN || "").trim();
-  const replyText =
-    process.env.WECHAT_REPLY_TEXT?.trim() || "✅ 已记录，详情请在 Project Desk 查看";
 
   if (!apiToken) {
     console.error("[wechat-clawbot] 缺少环境变量 PROJECT_DESK_API_TOKEN");
@@ -812,6 +871,44 @@ async function runDaemon(stateFile: string): Promise<void> {
       if (oldest) seen.delete(oldest);
     }
     state.seen_ids = seenOrder;
+  };
+
+  const pendingReplies = new Map<
+    string,
+    { items: string[]; contextToken: string; timer: NodeJS.Timeout }
+  >();
+
+  const queueReply = (toUserId: string, contextToken: string, summary: string) => {
+    const existing = pendingReplies.get(toUserId);
+    if (existing) {
+      clearTimeout(existing.timer);
+      existing.items.push(summary);
+      existing.contextToken = contextToken;
+      existing.timer = setTimeout(() => flushReply(toUserId), 2500);
+      return;
+    }
+    const timer = setTimeout(() => flushReply(toUserId), 2500);
+    pendingReplies.set(toUserId, { items: [summary], contextToken, timer });
+  };
+
+  const flushReply = (toUserId: string) => {
+    const entry = pendingReplies.get(toUserId);
+    if (!entry) return;
+    pendingReplies.delete(toUserId);
+    const { items, contextToken } = entry;
+    const text =
+      items.length === 1
+        ? `✅ 已记录：${items[0]}`
+        : `✅ 已记录 ${items.length} 条消息：\n${items.map((it, idx) => `${idx + 1}. ${it}`).join("\n")}`;
+    void sendWechatReply({
+      baseUrl,
+      token: botToken,
+      toUserId,
+      contextToken,
+      text,
+    }).catch((err) => {
+      console.warn(`[wechat-clawbot] 发送汇总回执出错: ${String(err)}`);
+    });
   };
 
   console.log(
@@ -892,18 +989,19 @@ async function runDaemon(stateFile: string): Promise<void> {
           stateDirty = true;
         }
         if (msg.context_token) {
-          const outReply = extracted.needsVoiceText
-            ? "收到语音消息，暂不支持语音转文字，请长按转文字后再发送。"
-            : replyText;
-          await sendWechatReply({
-            baseUrl,
-            token: botToken,
-            toUserId: msg.from_user_id,
-            contextToken: msg.context_token,
-            text: outReply,
-          }).catch((err) => {
-            console.warn(`[wechat-clawbot] 发送回执出错: ${String(err)}`);
-          });
+          if (extracted.needsVoiceText) {
+            await sendWechatReply({
+              baseUrl,
+              token: botToken,
+              toUserId: msg.from_user_id,
+              contextToken: msg.context_token,
+              text: "收到语音消息，暂不支持语音转文字，请长按转文字后再发送。",
+            }).catch((err) => {
+              console.warn(`[wechat-clawbot] 发送语音提示出错: ${String(err)}`);
+            });
+          } else {
+            queueReply(msg.from_user_id, msg.context_token, extracted.summary);
+          }
         }
       }
     }

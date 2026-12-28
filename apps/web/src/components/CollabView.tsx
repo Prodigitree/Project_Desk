@@ -258,11 +258,15 @@ function flattenChatNodesToText(
 function MergedChatCard({
   title,
   nodes,
+  defaultExpanded,
 }: {
   title?: string;
   nodes: Array<Record<string, unknown>>;
+  defaultExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(() => nodes.length <= 8);
+  const [expanded, setExpanded] = useState(() =>
+    typeof defaultExpanded === "boolean" ? defaultExpanded : nodes.length <= 8
+  );
   const [copied, setCopied] = useState(false);
   const preview = nodes.slice(0, 3);
 
@@ -478,10 +482,14 @@ function TriageSuggestionCard({
   actions,
   onConfirm,
   onRevert,
+  onInspect,
+  detailed = false,
 }: {
   actions: CollabTriageAction[];
   onConfirm: (actionId: string) => void;
   onRevert: (actionId: string) => void;
+  onInspect?: () => void;
+  detailed?: boolean;
 }) {
   const actionLabel: Record<string, string> = {
     create_task: "创建任务",
@@ -489,53 +497,110 @@ function TriageSuggestionCard({
     save_memory: "沉淀记忆",
     chat_only: "仅作记录",
   };
-  return (
-    <div className="mt-2 p-2.5 rounded-xl border border-desk-accent/30 bg-desk-accent/5 space-y-1.5 max-w-xl">
-      <div className="text-[11px] font-medium text-desk-accent flex items-center gap-1">
-        <Sparkles className="w-3 h-3" /> 在线评审拆解建议
-      </div>
-      {actions.map((a, i) => (
-        <div
-          key={a.id || i}
-          className="flex flex-wrap items-center justify-between gap-2 text-xs bg-desk-surface rounded-lg px-2.5 py-1.5 border border-desk-border/70"
-        >
-          <div className="min-w-0">
-            <span className="font-medium text-desk-ink mr-1.5">
-              [{actionLabel[a.action] || a.action}]
-            </span>
-            <span className="text-desk-ink/90">
-              {a.title || a.summary || (a.target_ai ? `@${a.target_ai}` : "")}
-            </span>
-            {a.reason && (
-              <div className="text-[11px] text-desk-muted truncate">{a.reason}</div>
-            )}
-          </div>
-          {a.id && (
+  const actionable = detailed
+    ? actions
+    : actions.filter((a) => a.action !== "chat_only");
+
+  if (actionable.length === 0) return null;
+
+  if (!detailed) {
+    return (
+      <div className="mt-1.5 max-w-xl rounded-lg border border-desk-accent/25 bg-desk-accent/5 px-2.5 py-1.5 space-y-1">
+        {actionable.map((a, i) => (
+          <div
+            key={a.id || i}
+            className="flex items-center justify-between gap-2 text-[0.75rem]"
+          >
+            <div className="min-w-0 flex items-center gap-1.5">
+              <Sparkles className="w-3 h-3 text-desk-accent shrink-0" />
+              <span className="font-medium text-desk-accent shrink-0">
+                [{actionLabel[a.action] || a.action}]
+              </span>
+              <span className="text-desk-ink/90 truncate">
+                {a.title || a.summary || (a.target_ai ? `@${a.target_ai}` : "")}
+              </span>
+            </div>
             <div className="shrink-0 flex items-center gap-1">
-              {a.status === "confirmed" ? (
-                <>
-                  <span className="text-[11px] text-emerald-600">已入库</span>
-                  {a.created_entity_id && (
-                    <button
-                      type="button"
-                      onClick={() => onRevert(a.id!)}
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-desk-border text-[11px] text-desk-muted hover:text-desk-ink"
-                    >
-                      <RotateCcw className="w-2.5 h-2.5" /> 撤销
-                    </button>
-                  )}
-                </>
-              ) : a.status === "reverted" ? (
-                <span className="text-[11px] text-desk-muted">已撤销</span>
-              ) : (
+              {a.id && a.status === "confirmed" ? (
+                <span className="text-[0.6875rem] text-emerald-600">已入库</span>
+              ) : a.id && a.status === "reverted" ? (
+                <span className="text-[0.6875rem] text-desk-muted">已撤销</span>
+              ) : a.id ? (
                 <button
                   type="button"
                   onClick={() => onConfirm(a.id!)}
-                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[11px] font-medium hover:opacity-90"
+                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[0.6875rem] font-medium hover:opacity-90"
                 >
-                  <Check className="w-2.5 h-2.5" /> 确认入库
+                  <Check className="w-2.5 h-2.5" /> 确认
+                </button>
+              ) : null}
+              {onInspect && (
+                <button
+                  type="button"
+                  onClick={onInspect}
+                  className="px-1.5 py-0.5 rounded border border-desk-border bg-desk-surface text-[0.6875rem] text-desk-muted hover:text-desk-ink"
+                >
+                  详情
                 </button>
               )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="text-[0.75rem] font-semibold text-desk-accent flex items-center gap-1">
+        <Sparkles className="w-3.5 h-3.5" /> 在线评审拆解建议
+      </div>
+      {actionable.map((a, i) => (
+        <div
+          key={a.id || i}
+          className="flex flex-col gap-1.5 text-[0.75rem] bg-desk-surface rounded-lg px-3 py-2 border border-desk-border"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <span className="font-semibold text-desk-ink mr-1.5">
+                [{actionLabel[a.action] || a.action}]
+              </span>
+              <span className="text-desk-ink/90">
+                {a.title || a.summary || (a.target_ai ? `@${a.target_ai}` : "")}
+              </span>
+            </div>
+            {a.id && (
+              <div className="shrink-0 flex items-center gap-1">
+                {a.status === "confirmed" ? (
+                  <>
+                    <span className="text-[0.6875rem] text-emerald-600">已入库</span>
+                    {a.created_entity_id && (
+                      <button
+                        type="button"
+                        onClick={() => onRevert(a.id!)}
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-desk-border text-[0.6875rem] text-desk-muted hover:text-desk-ink"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" /> 撤销
+                      </button>
+                    )}
+                  </>
+                ) : a.status === "reverted" ? (
+                  <span className="text-[0.6875rem] text-desk-muted">已撤销</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onConfirm(a.id!)}
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[0.6875rem] font-medium hover:opacity-90"
+                  >
+                    <Check className="w-2.5 h-2.5" /> 确认入库
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {a.reason && (
+            <div className="text-[0.75rem] text-desk-muted leading-relaxed">
+              {a.reason}
             </div>
           )}
         </div>
@@ -553,6 +618,8 @@ function LiveActivityCard({
   events,
   partialText,
   nowMs,
+  onInspect,
+  forceExpanded = false,
 }: {
   isActive: boolean;
   phase?: string;
@@ -562,13 +629,15 @@ function LiveActivityCard({
   events: Array<{ ts: string; kind: "status" | "tool" | "text" | "error"; text: string }>;
   partialText?: string;
   nowMs: number;
+  onInspect?: () => void;
+  forceExpanded?: boolean;
 }) {
   const [hidden, setHidden] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(forceExpanded);
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || forceExpanded) return;
     const handleOutside = (e: MouseEvent) => {
       if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
         setExpanded(false);
@@ -576,7 +645,7 @@ function LiveActivityCard({
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [expanded]);
+  }, [expanded, forceExpanded]);
 
   const elapsedSec = startedAt
     ? Math.max(
@@ -645,6 +714,18 @@ function LiveActivityCard({
                 <ChevronRight className="w-3 h-3" />
               )}
             </span>
+          )}
+          {onInspect && !forceExpanded && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onInspect();
+              }}
+              className="px-1.5 py-0.5 rounded border border-desk-border bg-desk-surface hover:text-desk-ink"
+            >
+              详情
+            </button>
           )}
           <button
             type="button"
@@ -718,6 +799,7 @@ export function CollabView({
   onStreamMessage,
 }: CollabViewProps) {
   const [threadId, setThreadId] = useState("main");
+  const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CollabMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
@@ -775,6 +857,15 @@ export function CollabView({
   useEffect(() => {
     loadMessages();
   }, [loadMessages]);
+
+  useEffect(() => {
+    setInspectedMsgId(null);
+  }, [threadId]);
+
+  const inspectedMsg = useMemo(
+    () => (inspectedMsgId ? messages.find((m) => m.id === inspectedMsgId) ?? null : null),
+    [inspectedMsgId, messages]
+  );
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1077,17 +1168,17 @@ export function CollabView({
   }, [threadId, projects]);
 
   return (
-    <div className="h-[calc(100vh-112px)] min-h-[520px] flex rounded-2xl border border-desk-border bg-desk-surface overflow-hidden">
+    <div className="h-full flex bg-desk-surface overflow-hidden">
       {/* Left narrow channel sidebar */}
       <aside className="hidden md:flex w-52 shrink-0 flex-col border-r border-desk-border bg-desk-bg/40">
-        <div className="px-3 py-3 border-b border-desk-border text-xs font-semibold text-desk-ink">
+        <div className="px-3 py-3 border-b border-desk-border text-[0.8125rem] font-semibold text-desk-ink">
           频道
         </div>
         <div className="flex-1 overflow-y-auto p-2 space-y-3">
           <button
             type="button"
             onClick={() => setThreadId("main")}
-            className={`w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+            className={`w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[0.8125rem] transition-colors ${
               threadId === "main"
                 ? "bg-desk-surface text-desk-ink font-medium shadow-sm border border-desk-border"
                 : "text-desk-muted hover:text-desk-ink hover:bg-desk-surface/60"
@@ -1102,7 +1193,7 @@ export function CollabView({
             if (gProjects.length === 0) return null;
             return (
               <div key={g.id} className="space-y-0.5">
-                <div className="px-2.5 text-[10px] font-medium uppercase tracking-wider text-desk-muted">
+                <div className="px-2.5 text-[0.6875rem] font-medium uppercase tracking-wider text-desk-muted">
                   {g.name}
                 </div>
                 {gProjects.map((p) => (
@@ -1110,7 +1201,7 @@ export function CollabView({
                     key={p.id}
                     type="button"
                     onClick={() => setThreadId(p.id)}
-                    className={`w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                    className={`w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[0.8125rem] transition-colors ${
                       threadId === p.id
                         ? "bg-desk-surface text-desk-ink font-medium shadow-sm border border-desk-border"
                         : "text-desk-muted hover:text-desk-ink hover:bg-desk-surface/60"
@@ -1127,7 +1218,7 @@ export function CollabView({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="m-2 px-2.5 py-1.5 rounded-lg border border-desk-border text-[11px] text-desk-muted hover:text-desk-ink hover:bg-desk-surface"
+          className="m-2 px-2.5 py-1.5 rounded-lg border border-desk-border text-[0.75rem] text-desk-muted hover:text-desk-ink hover:bg-desk-surface"
         >
           管理 AI 成员与通道
         </button>
@@ -1187,10 +1278,19 @@ export function CollabView({
               const sourcePill = SOURCE_PILLS[msg.source];
               const parsedContent = parseLegacyCollabContent(msg);
               const hasAttachments = Boolean(msg.metadata?.attachments?.length);
+              const mergedNodes = msg.metadata?.merged_chat?.nodes as
+                | Array<Record<string, unknown>>
+                | undefined;
+              const hasMergedChat = Boolean(mergedNodes && mergedNodes.length > 0);
+              const isInspected = inspectedMsgId === msg.id;
               return (
                 <div
                   key={msg.id}
-                  className="group relative flex items-start gap-3 px-2.5 py-2 rounded-xl hover:bg-desk-bg/60 transition-colors"
+                  className={`group relative flex items-start gap-3 px-2.5 py-2 rounded-xl transition-colors ${
+                    isInspected
+                      ? "bg-desk-accent/5 ring-1 ring-desk-accent/25"
+                      : "hover:bg-desk-bg/60"
+                  }`}
                 >
                   {/* Hover-only floating action bar */}
                   <div className="hidden group-hover:flex items-center gap-0.5 absolute right-2 -top-2.5 px-1 py-0.5 rounded-lg border border-desk-border bg-desk-surface shadow-sm z-10">
@@ -1304,21 +1404,21 @@ export function CollabView({
                   {/* Body */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-desk-ink">
+                      <span className="text-[0.8125rem] font-semibold text-desk-ink">
                         {displayName}
                       </span>
                       {sourcePill && (
-                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-desk-bg border border-desk-border text-desk-muted">
+                        <span className="px-1.5 py-0.2 rounded text-[0.6875rem] bg-desk-bg border border-desk-border text-desk-muted">
                           {sourcePill}
                         </span>
                       )}
-                      <span className="text-[11px] text-desk-muted">
+                      <span className="text-[0.6875rem] text-desk-muted">
                         {formatDateTimeInTz(msg.created_at, settings.timeZone)}
                       </span>
                     </div>
 
-                    {parsedContent.text && (
-                      <div className="mt-0.5 text-sm text-desk-ink/95 whitespace-pre-wrap break-words leading-relaxed">
+                    {!hasMergedChat && parsedContent.text && (
+                      <div className="mt-0.5 text-[0.8125rem] text-desk-ink/95 whitespace-pre-wrap break-words leading-[1.6]">
                         {parsedContent.text}
                       </div>
                     )}
@@ -1334,7 +1434,7 @@ export function CollabView({
                       <div className="mt-1.5 inline-flex flex-wrap items-center gap-2 rounded-lg border border-desk-border bg-desk-bg px-2.5 py-1.5 text-xs text-desk-ink">
                         <FileText className="w-3.5 h-3.5 text-desk-muted" />
                         <span className="font-mono">{parsedContent.zipFileName}</span>
-                        <span className="text-[11px] text-desk-muted">
+                        <span className="text-[0.6875rem] text-desk-muted">
                           旧版未解压 · 更新 VPS 微信服务后自动拆解
                         </span>
                       </div>
@@ -1348,17 +1448,47 @@ export function CollabView({
                       />
                     )}
 
-                    {msg.metadata?.merged_chat?.nodes &&
-                      msg.metadata.merged_chat.nodes.length > 0 && (
-                        <MergedChatCard
-                          title={msg.metadata.merged_chat.title}
-                          nodes={msg.metadata.merged_chat.nodes as Array<Record<string, unknown>>}
-                        />
-                      )}
+                    {hasMergedChat && mergedNodes && (
+                      <button
+                        type="button"
+                        onClick={() => setInspectedMsgId(msg.id)}
+                        className={`mt-1.5 w-full max-w-lg text-left rounded-xl border px-3 py-2.5 transition-colors ${
+                          isInspected
+                            ? "border-desk-accent bg-desk-accent/5"
+                            : "border-desk-border bg-desk-bg/60 hover:bg-desk-bg"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <FileText className="w-3.5 h-3.5 text-desk-muted shrink-0" />
+                            <span className="text-[0.8125rem] font-semibold text-desk-ink truncate">
+                              {msg.metadata?.merged_chat?.title || "合并转发的聊天记录"}
+                            </span>
+                            <span className="shrink-0 rounded-full bg-desk-surface px-1.5 py-0.5 text-[0.6875rem] font-medium text-desk-muted ring-1 ring-desk-border">
+                              {mergedNodes.length} 条
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[0.6875rem] text-desk-accent font-medium">
+                            {isInspected ? "查看中" : "在右侧查看 →"}
+                          </span>
+                        </div>
+                        <div className="mt-1 space-y-0.5 pl-5">
+                          {mergedNodes.slice(0, 2).map((n, i) => {
+                            const { sender, content } = normalizeChatNode(n);
+                            return (
+                              <div key={i} className="text-[0.75rem] text-desk-muted truncate">
+                                {sender}: {content}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </button>
+                    )}
 
                     {msg.metadata?.triage && msg.metadata.triage.length > 0 && (
                       <TriageSuggestionCard
                         actions={msg.metadata.triage as CollabTriageAction[]}
+                        onInspect={() => setInspectedMsgId(msg.id)}
                         onConfirm={async (actionId) => {
                           if (!onConfirmTriage) return;
                           const updated = await onConfirmTriage(msg.id, actionId);
@@ -1402,6 +1532,7 @@ export function CollabView({
                           }
                           partialText={ov?.partialText || live?.partial_text}
                           nowMs={nowMs}
+                          onInspect={() => setInspectedMsgId(msg.id)}
                         />
                       );
                     })()}
@@ -1458,7 +1589,7 @@ export function CollabView({
               onChange={(e) => handleDraftChange(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={`发消息到 #${currentChannelName}（输入 @ 呼叫 AI，Enter 发送）`}
-              className="flex-1 bg-transparent resize-none outline-none text-sm text-desk-ink placeholder:text-desk-muted"
+              className="flex-1 bg-transparent resize-none outline-none text-[0.8125rem] text-desk-ink placeholder:text-desk-muted"
             />
             <button
               type="button"
@@ -1472,6 +1603,148 @@ export function CollabView({
           </div>
         </div>
       </div>
+
+      {/* Right Inspector Panel */}
+      {inspectedMsg && (() => {
+        const lowerSender = (inspectedMsg.sender || "").trim().toLowerCase();
+        const matchedMember = enabledMembers.find(
+          (m) =>
+            m.id.toLowerCase() === lowerSender ||
+            m.aliases.some((a) => a.toLowerCase() === lowerSender)
+        );
+        const isHuman = lowerSender === "human";
+        const displayName = isHuman
+          ? settings.humanDisplayName?.trim() || "我自己"
+          : matchedMember?.label || resolveActorLabel(inspectedMsg.sender, enabledMembers);
+        const sourcePill = SOURCE_PILLS[inspectedMsg.source];
+        const parsedContent = parseLegacyCollabContent(inspectedMsg);
+        const mergedNodes = inspectedMsg.metadata?.merged_chat?.nodes as
+          | Array<Record<string, unknown>>
+          | undefined;
+        const hasMergedChat = Boolean(mergedNodes && mergedNodes.length > 0);
+        const ov = liveOverrides[inspectedMsg.id];
+        const live = inspectedMsg.metadata?.live;
+        const hasLive = Boolean(ov || live || inspectedMsg.dispatch_status === "in_progress");
+        const isActive = Boolean(ov?.active || inspectedMsg.dispatch_status === "in_progress");
+        const actorId = live?.actor || inspectedMsg.mentions?.[0];
+        const actorLabel = actorId ? resolveActorLabel(actorId, enabledMembers) : undefined;
+
+        return (
+          <aside className="w-full md:w-[380px] xl:w-[420px] shrink-0 border-l border-desk-border bg-desk-bg/35 flex flex-col overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-2 bg-desk-surface">
+              <span className="text-[0.8125rem] font-semibold text-desk-ink">
+                消息详情
+              </span>
+              <button
+                type="button"
+                onClick={() => setInspectedMsgId(null)}
+                className="p-1 rounded-lg text-desk-muted hover:text-desk-ink hover:bg-desk-bg"
+                title="关闭详情"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <EntityAvatar
+                  hint={{
+                    source: inspectedMsg.source,
+                    id: inspectedMsg.sender,
+                    label: displayName,
+                    avatar: isHuman ? settings.humanAvatar : matchedMember?.avatar,
+                    modelId: matchedMember?.modelId,
+                  }}
+                  settings={settings}
+                  size="md"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[0.8125rem] font-semibold text-desk-ink truncate">
+                      {displayName}
+                    </span>
+                    {sourcePill && (
+                      <span className="px-1.5 py-0.2 rounded text-[0.6875rem] bg-desk-surface border border-desk-border text-desk-muted">
+                        {sourcePill}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[0.6875rem] text-desk-muted">
+                    {formatDateTimeInTz(inspectedMsg.created_at, settings.timeZone)}
+                  </div>
+                </div>
+              </div>
+
+              {!hasMergedChat && parsedContent.text && (
+                <div className="text-[0.8125rem] text-desk-ink/95 whitespace-pre-wrap break-words leading-[1.6] rounded-xl border border-desk-border bg-desk-surface p-3">
+                  {parsedContent.text}
+                </div>
+              )}
+
+              {inspectedMsg.metadata?.attachments &&
+                inspectedMsg.metadata.attachments.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[0.75rem] font-semibold text-desk-ink">附件</div>
+                    <AttachmentStrip
+                      attachments={inspectedMsg.metadata.attachments as CollabAttachment[]}
+                      settings={settings}
+                      onPreviewImage={(url) => setLightboxUrl(url)}
+                    />
+                  </div>
+                )}
+
+              {hasMergedChat && mergedNodes && (
+                <MergedChatCard
+                  title={inspectedMsg.metadata?.merged_chat?.title}
+                  nodes={mergedNodes}
+                  defaultExpanded={true}
+                />
+              )}
+
+              {inspectedMsg.metadata?.triage && inspectedMsg.metadata.triage.length > 0 && (
+                <TriageSuggestionCard
+                  actions={inspectedMsg.metadata.triage as CollabTriageAction[]}
+                  detailed={true}
+                  onConfirm={async (actionId) => {
+                    if (!onConfirmTriage) return;
+                    const updated = await onConfirmTriage(inspectedMsg.id, actionId);
+                    setMessages((prev) =>
+                      prev.map((m) => (m.id === updated.id ? updated : m))
+                    );
+                  }}
+                  onRevert={async (actionId) => {
+                    if (!onRevertTriage) return;
+                    const updated = await onRevertTriage(inspectedMsg.id, actionId);
+                    setMessages((prev) =>
+                      prev.map((m) => (m.id === updated.id ? updated : m))
+                    );
+                  }}
+                />
+              )}
+
+              {hasLive && (
+                <LiveActivityCard
+                  isActive={isActive}
+                  phase={ov?.phase || live?.phase}
+                  actorLabel={actorLabel}
+                  startedAt={live?.started_at || inspectedMsg.created_at}
+                  finishedAt={isActive ? undefined : live?.finished_at}
+                  events={
+                    ov?.events ??
+                    ((live?.events as Array<{
+                      ts: string;
+                      kind: "status" | "tool" | "text" | "error";
+                      text: string;
+                    }>) || [])
+                  }
+                  partialText={ov?.partialText || live?.partial_text}
+                  nowMs={nowMs}
+                  forceExpanded={true}
+                />
+              )}
+            </div>
+          </aside>
+        );
+      })()}
 
       {/* Image lightbox */}
       {lightboxUrl && (

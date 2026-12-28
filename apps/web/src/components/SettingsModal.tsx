@@ -42,7 +42,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.1";
+const CURRENT_VERSION = "0.25.3";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -1003,7 +1003,7 @@ export function SettingsModal({
       {/* Main Content Pane */}
       <div className="scrollbar-thin flex-1 overflow-y-auto bg-desk-bg/40 p-4 sm:p-6">
         {tab === "appearance" && (
-          <div className="mx-auto max-w-2xl space-y-4">
+          <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">外观与阅读</h3>
               <p className="mt-0.5 text-xs text-desk-muted">
@@ -1070,6 +1070,71 @@ export function SettingsModal({
               </div>
 
               <div>
+                <label className="mb-2 block text-xs font-semibold text-desk-ink">
+                  界面字体
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {(
+                    [
+                      { key: "system", label: "系统默认" },
+                      { key: "sans", label: "现代清晰" },
+                      { key: "serif", label: "人文衬线" },
+                      { key: "mono", label: "等宽极客" },
+                    ] as const
+                  ).map((fontOpt) => (
+                    <button
+                      key={fontOpt.key}
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({ ...p, fontFamily: fontOpt.key }))
+                      }
+                      className={`rounded-xl border px-2.5 py-2.5 text-xs font-medium transition ${
+                        (draft.fontFamily || "system") === fontOpt.key
+                          ? "border-sky-500 bg-sky-50 text-sky-700 ring-1 ring-sky-500/30 dark:bg-sky-950/60 dark:text-sky-300"
+                          : "border-desk-border bg-desk-surfaceMuted/50 text-desk-muted hover:text-desk-ink"
+                      }`}
+                    >
+                      {fontOpt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-xs font-semibold text-desk-ink">
+                  全局字号
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {(
+                    [
+                      { key: "xs", label: "偏小" },
+                      { key: "sm", label: "紧凑" },
+                      { key: "md", label: "标准（推荐）" },
+                      { key: "lg", label: "舒适大" },
+                    ] as const
+                  ).map((sizeOpt) => (
+                    <button
+                      key={sizeOpt.key}
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({ ...p, fontSize: sizeOpt.key }))
+                      }
+                      className={`rounded-xl border px-2.5 py-2.5 text-xs font-medium transition ${
+                        (draft.fontSize || "md") === sizeOpt.key
+                          ? "border-sky-500 bg-sky-50 text-sky-700 ring-1 ring-sky-500/30 dark:bg-sky-950/60 dark:text-sky-300"
+                          : "border-desk-border bg-desk-surfaceMuted/50 text-desk-muted hover:text-desk-ink"
+                      }`}
+                    >
+                      {sizeOpt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 rounded-lg border border-desk-border/70 bg-desk-surfaceMuted/40 px-3 py-2 text-[0.8125rem] text-desk-ink/90">
+                  预览：Project Desk 协同工作台 · 统一字号基准与可读性预览 123456
+                </p>
+              </div>
+
+              <div>
                 <label className="mb-1.5 block text-xs font-semibold text-desk-ink">
                   默认打开视图
                 </label>
@@ -1092,7 +1157,7 @@ export function SettingsModal({
         )}
 
         {tab === "calendar" && (
-          <div className="mx-auto max-w-2xl space-y-4">
+          <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">日历与时区</h3>
               <p className="mt-0.5 text-xs text-desk-muted">
@@ -2495,7 +2560,7 @@ export function SettingsModal({
         )}
 
         {tab === "reminders" && (
-          <div className="mx-auto max-w-2xl space-y-4">
+          <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">提醒与设备</h3>
               <p className="mt-0.5 text-xs text-desk-muted">
@@ -2592,7 +2657,7 @@ export function SettingsModal({
         )}
 
         {tab === "connection" && (
-          <div className="mx-auto max-w-2xl space-y-4">
+          <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">连接与同步</h3>
               <p className="mt-0.5 text-xs text-desk-muted">
@@ -2664,7 +2729,7 @@ export function SettingsModal({
         )}
 
         {tab === "about" && (
-          <div className="mx-auto max-w-2xl space-y-4">
+          <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">关于与文档</h3>
               <p className="mt-0.5 text-xs text-desk-muted">
@@ -2784,7 +2849,7 @@ export function SettingsModal({
 
   if (embedded) {
     return (
-      <div className="flex min-h-[calc(100vh-5rem)] flex-col overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm">
+      <div className="flex h-full flex-col overflow-hidden bg-desk-surface">
         {renderPanelContent()}
         {footer}
       </div>

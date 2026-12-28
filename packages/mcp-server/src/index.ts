@@ -40,7 +40,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.25.1",
+  version: "0.25.3",
 });
 
 // 1. Fast Global Snapshot
@@ -293,6 +293,46 @@ server.tool(
       method: "POST",
       body: { ...args, actor: args.actor ?? client.defaultActor },
     });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_update_event",
+  "更新已有日程事件的标题、类型、时间或备注。",
+  {
+    id: z.string().min(1),
+    title: z.string().min(1).max(160).optional(),
+    event_type: EventTypeSchema.optional(),
+    start_at: z.string().min(1).optional().describe("ISO 时间，例如 2026-12-30T15:00:00+08:00"),
+    end_at: z.string().nullable().optional(),
+    group_id: z.string().nullable().optional(),
+    project_id: z.string().nullable().optional(),
+    notes: z.string().max(2000).optional(),
+    remind_at: z.string().nullable().optional(),
+    actor: z.string().optional(),
+  },
+  async ({ id, ...rest }) => {
+    const data = await client.requestJson(`/api/v1/schedule/events/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: { ...rest, actor: rest.actor ?? client.defaultActor },
+    });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_delete_event",
+  "删除一条日程事件。",
+  {
+    id: z.string().min(1),
+    actor: z.string().optional(),
+  },
+  async ({ id, actor }) => {
+    const data = await client.requestJson(
+      `/api/v1/schedule/events/${encodeURIComponent(id)}?actor=${encodeURIComponent(actor ?? client.defaultActor)}`,
+      { method: "DELETE" }
+    );
     return okJson(data);
   }
 );

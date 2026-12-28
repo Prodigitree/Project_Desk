@@ -106,6 +106,18 @@ export function App() {
     }
   }, [settings.theme]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.font = settings.fontFamily || "system";
+    const sizeMap: Record<string, string> = {
+      xs: "14.5px",
+      sm: "15.25px",
+      md: "16px",
+      lg: "17.5px",
+    };
+    root.style.fontSize = sizeMap[settings.fontSize || "md"] || "16px";
+  }, [settings.fontFamily, settings.fontSize]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2200);
@@ -411,7 +423,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.1</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.3</span>
             </div>
           </div>
           <button
@@ -564,7 +576,13 @@ export function App() {
         )}
 
         {/* Main Content */}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          className={
+            view === "collab" || view === "settings"
+              ? "w-full flex-1 h-[calc(100vh-49px)] lg:h-screen overflow-hidden"
+              : "mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8"
+          }
+        >
         {view === "tower" && (
           <ControlTowerView
             snapshot={snapshot}

@@ -171,6 +171,8 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
   return {
     theme: settings.theme,
     density: settings.density,
+    fontFamily: settings.fontFamily || "system",
+    fontSize: settings.fontSize || "md",
     defaultView: settings.defaultView,
     weekStartsOn: settings.weekStartsOn,
     timeZone: settings.timeZone,
@@ -243,6 +245,8 @@ export function mergeCloudSettings(
     ...local,
     theme: cloud.theme ?? local.theme,
     density: cloud.density ?? local.density,
+    fontFamily: cloud.fontFamily ?? local.fontFamily,
+    fontSize: cloud.fontSize ?? local.fontSize,
     defaultView: cloud.defaultView ?? local.defaultView,
     weekStartsOn:
       cloud.weekStartsOn === 0 || cloud.weekStartsOn === 1
@@ -344,6 +348,8 @@ export function loadSettings(): AppSettings {
     apiToken: "",
     theme: "light",
     density: "normal",
+    fontFamily: "system",
+    fontSize: "md",
     defaultView: "table",
     weekStartsOn: 1,
     timeZone: "Asia/Shanghai",

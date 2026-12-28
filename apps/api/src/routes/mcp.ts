@@ -199,6 +199,38 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: "desk_update_event",
+    description: "更新已有日程事件的标题、类型、时间或备注。",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        title: { type: "string" },
+        event_type: { type: "string", enum: ["meeting", "exam", "milestone", "other"] },
+        start_at: { type: "string" },
+        end_at: { type: ["string", "null"] },
+        group_id: { type: ["string", "null"] },
+        project_id: { type: ["string", "null"] },
+        notes: { type: "string" },
+        remind_at: { type: ["string", "null"] },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_delete_event",
+    description: "删除一条日程事件。",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
     name: "desk_list_collab",
     description: "查询 @多AI 协作讨论室消息，支持按 thread_id 或 mention 筛选。",
     inputSchema: {
@@ -385,7 +417,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.25.1",
+      version: "0.25.3",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     });
@@ -412,7 +444,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.25.1" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.25.3" },
         },
       });
     }
@@ -553,6 +585,23 @@ export function createMcpRouter(appRef: {
           case "desk_create_event":
             res = await callInternal("/api/v1/schedule/events", "POST", args);
             break;
+          case "desk_update_event": {
+            const { id: eventId, ...patch } = args;
+            res = await callInternal(
+              `/api/v1/schedule/events/${encodeURIComponent(String(eventId ?? ""))}`,
+              "PATCH",
+              patch
+            );
+            break;
+          }
+          case "desk_delete_event": {
+            const { id: eventId, ...rest } = args;
+            res = await callInternal(
+              `/api/v1/schedule/events/${encodeURIComponent(String(eventId ?? ""))}${buildQs(rest, ["actor"])}`,
+              "DELETE"
+            );
+            break;
+          }
           case "desk_list_collab":
             res = await callInternal(
               `/api/v1/collab${buildQs(args, ["thread_id", "mention", "source", "limit"])}`

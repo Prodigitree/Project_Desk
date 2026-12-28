@@ -387,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.25.1");
+    assert.equal(dump.version, "0.25.3");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -695,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.25.1");
+    assert.equal(exported.version, "0.25.3");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -714,6 +714,8 @@ describe("Project Desk API integration", () => {
     for (const expected of [
       "desk_list_groups",
       "desk_create_event",
+      "desk_update_event",
+      "desk_delete_event",
       "desk_list_collab",
       "desk_post_collab",
     ]) {
@@ -1181,7 +1183,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.25.1");
+    assert.equal(((await healthRes.json()) as any).version, "0.25.3");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1224,7 +1226,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.25.1");
+    assert.equal(initData.result.serverInfo.version, "0.25.3");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1272,7 +1274,7 @@ describe("Project Desk API integration", () => {
     );
     assert.equal(pathListRes.status, 200);
     const pathListData = (await pathListRes.json()) as any;
-    assert.equal(pathListData.result.tools.length, 22);
+    assert.equal(pathListData.result.tools.length, 24);
   });
 
   it("deduplicates /webhooks/wechat/relay by external_msg_id and preserves device_name", async () => {
@@ -2073,5 +2075,69 @@ describe("Project Desk API integration", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("supports creating, updating, and deleting schedule events via online MCP", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const callMcp = async (name: string, args: Record<string, unknown>) => {
+      const res = await app.request(
+        "/mcp",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+        },
+        env
+      );
+      assert.equal(res.status, 200);
+      const data = (await res.json()) as any;
+      assert.equal(data.result.isError, false, data.result.content[0].text);
+      return JSON.parse(data.result.content[0].text);
+    };
+
+    const created = await callMcp("desk_create_event", {
+      title: "领导学（期末考试）",
+      event_type: "exam",
+      start_at: "2026-12-31T09:00:00+08:00",
+      end_at: "2026-12-31T11:00:00+08:00",
+    });
+    const eventId = created.event.id as string;
+    assert.ok(eventId);
+    assert.equal(created.event.title, "领导学（期末考试）");
+
+    const updated = await callMcp("desk_update_event", {
+      id: eventId,
+      title: "领导学",
+    });
+    assert.equal(updated.event.title, "领导学");
+    assert.equal(updated.event.event_type, "exam");
+
+    const listAfterUpdate = (await (
+      await app.request("/api/v1/schedule/events", {}, env)
+    ).json()) as any;
+    assert.equal(listAfterUpdate.events.length, 1);
+    assert.equal(listAfterUpdate.events[0].title, "领导学");
+
+    const deleted = await callMcp("desk_delete_event", {
+      id: eventId,
+      actor: "antigravity",
+    });
+    assert.equal(deleted.ok, true);
+    assert.equal(deleted.id, eventId);
+
+    const listAfterDelete = (await (
+      await app.request("/api/v1/schedule/events", {}, env)
+    ).json()) as any;
+    assert.equal(listAfterDelete.events.length, 0);
   });
 });
