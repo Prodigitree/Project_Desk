@@ -1,4 +1,4 @@
-# Daily: Project Desk (v0.25.14)
+# Daily: Project Desk (v0.25.15)
 
 面向 **「人 + 多 AI 协同」** 的轻量任务与项目同步中枢。
 
@@ -98,7 +98,7 @@ npx wrangler pages deploy dist --project-name=project-desk-web
 
 ## 多平台自动发布与端内更新
 
-本仓库为 **单公开仓（Public）**，推送形如 `v0.25.14` 的 Git Tag 后，`.github/workflows/release.yml` 会自动通过 GitHub Actions 云端编译：
+本仓库为 **单公开仓（Public）**，推送形如 `v0.25.15` 的 Git Tag 后，`.github/workflows/release.yml` 会自动通过 GitHub Actions 云端编译：
 - Windows 安装包（`.exe` / `.msi`，透明底暖金星芒图标）
 - Android `.apk`（当前使用 `--debug` 自动签名，可直接安装到手机）
 - macOS 构建已就绪（当前流水线暂跳过，按需启用）
@@ -112,7 +112,7 @@ npx wrangler pages deploy dist --project-name=project-desk-web
 - [x] **Phase 3 (v0.3.0)**：单公开仓切换 + Cloudflare 国内更新加速代理 + 应用内检查更新 + Tauri v2 跨端客户端骨架 + GitHub Actions CI & 发布流水线
 - [x] **Phase 4 (v0.4.0–v0.10.0)**：桌面小组件 v1、多层树形多维任务表、跨 AI 共享记忆、在线/本地双 MCP（含 `@多AI` 协作讨论室）、微信/飞书协议接入、设置中心、项目编辑与日程提醒及全量备份导出
 - [x] **Phase 5 (v0.11.0–v0.20.1)**：控制塔视图、多模型价格/额度探针、Devin 协同闭环、微信 ClawBot 轻量桥接、Cloudflare R2 零超额媒体存储（8 GB 硬上限）、本地 CLI 自动监听与流式进度条
-- [x] **Phase 6 (v0.21.0–v0.25.14)**：路由池与思考深度架构、项目群分 Tab 与可视化共享记忆、连续滚动日历与法定节假日同步、全屏协作讨论室与连接体检、对齐任务表三种完整层级视图、暖金星芒全端图标体系与 Win/Android 打包修复
+- [x] **Phase 6 (v0.21.0–v0.25.15)**：路由池与思考深度架构、项目群分 Tab 与可视化共享记忆、连续滚动日历与法定节假日同步、全屏协作讨论室与连接体检、对齐任务表三种完整层级视图、暖金星芒全端图标体系与 Win/Android 打包修复
 
 ## 文档
 
