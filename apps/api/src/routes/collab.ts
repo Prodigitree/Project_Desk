@@ -569,3 +569,192 @@ collabRouter.delete("/:id", async (c) => {
 
   return c.json({ ok: true, id });
 });
+
+async function loadDevinSettingsFromDb(
+  db: Env["DB"]
+): Promise<{ apiKey: string; orgId: string; maxAcuLimit: number | null }> {
+  try {
+    const row = (await db
+      .prepare(`SELECT value_json FROM user_settings WHERE key = 'default'`)
+      .first()) as { value_json?: string } | null;
+    if (!row?.value_json) return { apiKey: "", orgId: "", maxAcuLimit: null };
+    const parsed = JSON.parse(String(row.value_json)) as Record<string, unknown>;
+    const rawLimit = Number(parsed.devinMaxAcuLimit);
+    return {
+      apiKey: typeof parsed.devinApiKey === "string" ? parsed.devinApiKey.trim() : "",
+      orgId: typeof parsed.devinOrgId === "string" ? parsed.devinOrgId.trim() : "",
+      maxAcuLimit: Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : null,
+    };
+  } catch {
+    return { apiKey: "", orgId: "", maxAcuLimit: null };
+  }
+}
+
+const DevinDispatchSchema = z.object({
+  prompt: z.string().min(1).max(30000),
+  title: z.string().max(160).optional(),
+  thread_id: z.string().min(1).max(120).optional().default("main"),
+  linked_task_id: z.string().nullable().optional(),
+  max_acu_limit: z.number().positive().optional(),
+  devin_api_key: z.string().min(1).optional(),
+  devin_org_id: z.string().optional(),
+  actor: z.string().min(1).max(64).optional(),
+});
+
+// Creates a Devin Cloud Session (v3 Organization API when org_id is set, otherwise v1).
+// API keys are strictly in-memory for the outbound call and NEVER stored or logged.
+collabRouter.post("/devin/session", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = DevinDispatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid Devin dispatch request", details: parsed.error.flatten() }, 400);
+  }
+  const input = parsed.data;
+  const saved = await loadDevinSettingsFromDb(c.env.DB);
+  const apiKey = (input.devin_api_key ?? "").trim() || saved.apiKey;
+  const orgId = (input.devin_org_id ?? "").trim() || saved.orgId;
+  const maxAcu = input.max_acu_limit ?? saved.maxAcuLimit;
+
+  if (!apiKey) {
+    return c.json({ error: "请先在「设置 → AI 协作身份 → Devin 云端执行」填写 Devin API Key" }, 400);
+  }
+
+  const endpoint = orgId
+    ? `https://api.devin.ai/v3/organizations/${encodeURIComponent(orgId)}/sessions`
+    : "https://api.devin.ai/v1/sessions";
+
+  const reqPayload: Record<string, unknown> = { prompt: input.prompt };
+  if (input.title?.trim()) reqPayload.title = input.title.trim();
+  if (typeof maxAcu === "number" && maxAcu > 0) reqPayload.max_acu_limit = maxAcu;
+
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(reqPayload),
+    });
+  } catch (err) {
+    return c.json(
+      { error: `Devin API 连接失败：${err instanceof Error ? err.message : String(err)}` },
+      502
+    );
+  }
+
+  const upstreamText = await upstreamRes.text();
+  if (!upstreamRes.ok) {
+    return c.json(
+      { error: `Devin API 返回 HTTP ${upstreamRes.status}：${upstreamText.slice(0, 300)}` },
+      502
+    );
+  }
+
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(upstreamText) as Record<string, unknown>;
+  } catch {
+    return c.json({ error: "Devin API 返回了无法解析的非 JSON 响应" }, 502);
+  }
+
+  const session = {
+    session_id: String(data.session_id ?? ""),
+    url: String(data.url ?? ""),
+    status: String(data.status ?? "new"),
+    acus_consumed: typeof data.acus_consumed === "number" ? data.acus_consumed : null,
+  };
+
+  const id = newId();
+  const now = nowIso();
+  const titleLabel = input.title?.trim() || input.prompt.split(/\r?\n/)[0]?.slice(0, 50) || "Devin 任务";
+  const content = [
+    `已派发至 Devin Cloud：${titleLabel}`,
+    session.url ? `会话链接：${session.url}` : "",
+    session.session_id ? `Session ID：${session.session_id}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  await c.env.DB.prepare(
+    `INSERT INTO collab_messages (
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, 'devin', 'api', 'Devin Cloud', '["devin"]', 'action', 'in_progress', ?, NULL, ?, ?)`
+  )
+    .bind(id, input.thread_id, content, input.linked_task_id ?? null, now)
+    .run();
+
+  if (input.linked_task_id) {
+    try {
+      await c.env.DB.prepare(
+        `UPDATE tasks
+         SET owner_ai = 'devin',
+             status = CASE WHEN status IN ('inbox', 'todo') THEN 'in_progress' ELSE status END,
+             updated_at = ?
+         WHERE id = ?`
+      )
+        .bind(now, input.linked_task_id)
+        .run();
+    } catch {
+      // Non-fatal if linked task doesn't exist
+    }
+  }
+
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  const message = mapCollabRow(row as Record<string, unknown>);
+
+  await writeDualLog(c.env.DB, {
+    entityType: input.linked_task_id ? "task" : "collab",
+    entityId: input.linked_task_id ?? id,
+    actor: input.actor ?? "human",
+    action: "devin.dispatch",
+    summary: `已派发至 Devin Cloud：「${titleLabel}」`,
+    before: null,
+    after: session,
+    context: { session_id: session.session_id, url: session.url, org_mode: Boolean(orgId) },
+  });
+
+  return c.json({ ok: true, session, message }, 201);
+});
+
+collabRouter.get("/devin/session/:sessionId", async (c) => {
+  const sessionId = c.req.param("sessionId").trim();
+  if (!sessionId) return c.json({ error: "Missing sessionId" }, 400);
+  const saved = await loadDevinSettingsFromDb(c.env.DB);
+  if (!saved.apiKey) {
+    return c.json({ error: "尚未配置 Devin API Key" }, 400);
+  }
+  const endpoint = saved.orgId
+    ? `https://api.devin.ai/v3/organizations/${encodeURIComponent(saved.orgId)}/sessions/${encodeURIComponent(sessionId)}`
+    : `https://api.devin.ai/v1/sessions/${encodeURIComponent(sessionId)}`;
+
+  const res = await fetch(endpoint, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${saved.apiKey}`,
+      Accept: "application/json",
+    },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    return c.json({ error: `Devin API 返回 HTTP ${res.status}：${text.slice(0, 260)}` }, 502);
+  }
+  try {
+    const data = JSON.parse(text) as Record<string, unknown>;
+    return c.json({
+      ok: true,
+      session: {
+        session_id: String(data.session_id ?? sessionId),
+        url: String(data.url ?? ""),
+        status: String(data.status ?? ""),
+        acus_consumed: typeof data.acus_consumed === "number" ? data.acus_consumed : null,
+        pull_requests: Array.isArray(data.pull_requests) ? data.pull_requests : [],
+      },
+    });
+  } catch {
+    return c.json({ error: "Devin API 返回了无法解析的非 JSON 响应" }, 502);
+  }
+});

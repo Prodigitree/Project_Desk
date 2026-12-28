@@ -343,6 +343,27 @@ export function createApiClient(settings: AppSettings) {
         body: input ?? {},
       }),
 
+    dispatchDevinSession: (input: {
+      prompt: string;
+      title?: string;
+      thread_id?: string;
+      linked_task_id?: string | null;
+      max_acu_limit?: number;
+    }) =>
+      reqJson<{
+        ok: boolean;
+        session: {
+          session_id: string;
+          url: string;
+          status: string;
+          acus_consumed: number | null;
+        };
+        message: CollabMessage;
+      }>("/api/v1/collab/devin/session", {
+        method: "POST",
+        body: input,
+      }),
+
     deleteCollabMessage: (id: string) =>
       reqJson(`/api/v1/collab/${encodeURIComponent(id)}?actor=human`, {
         method: "DELETE",

@@ -74,6 +74,11 @@ interface CollabViewProps {
   }) => Promise<void>;
   onOpenSettings: () => void;
   onNotify: (msg: string) => void;
+  onDispatchDevin?: (input: {
+    prompt: string;
+    title?: string;
+    thread_id?: string;
+  }) => Promise<void>;
 }
 
 const STAGE_META: Record<CollabStage, { label: string; badge: string }> = {
@@ -148,6 +153,7 @@ export function CollabView({
   onCreateMemoryFromMsg,
   onOpenSettings,
   onNotify,
+  onDispatchDevin,
 }: CollabViewProps) {
   const [threadId, setThreadId] = useState("main");
   const [mentionFilter, setMentionFilter] = useState("");
@@ -240,6 +246,7 @@ export function CollabView({
     model?: string;
     usage?: LlmUsageInfo | null;
   } | null>(null);
+  const [dispatchingDevin, setDispatchingDevin] = useState(false);
 
   const formatWaitLabel = (iso: string) => {
     const ms = Date.now() - Date.parse(iso);
@@ -681,6 +688,33 @@ export function CollabView({
               <Sparkles className="h-3.5 w-3.5" />
               {reviewing ? "评审中..." : "AI 先审可行性与增量"}
             </button>
+            {Boolean(settings.devinApiKey.trim()) && onDispatchDevin && (
+              <button
+                type="button"
+                disabled={offline || dispatchingDevin || !draft.trim()}
+                onClick={async () => {
+                  setDispatchingDevin(true);
+                  setErrorMsg(null);
+                  try {
+                    const text = draft.trim();
+                    await onDispatchDevin({
+                      prompt: text,
+                      title: text.split(/\r?\n/)[0]?.slice(0, 60),
+                      thread_id: threadId,
+                    });
+                    setDraft("");
+                    await load();
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : "派发 Devin 失败");
+                  } finally {
+                    setDispatchingDevin(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+              >
+                {dispatchingDevin ? "派发中..." : "派给 Devin"}
+              </button>
+            )}
             <button
               type="button"
               disabled={offline || sending || !draft.trim()}

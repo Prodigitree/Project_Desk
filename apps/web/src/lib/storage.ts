@@ -52,6 +52,9 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     collabLlmEndpoint: settings.collabLlmEndpoint,
     collabLlmModel: settings.collabLlmModel,
     collabLlmApiKey: settings.collabLlmApiKey,
+    devinApiKey: settings.devinApiKey,
+    devinOrgId: settings.devinOrgId,
+    devinMaxAcuLimit: settings.devinMaxAcuLimit,
     feishuAppId: settings.feishuAppId,
     feishuAppSecret: settings.feishuAppSecret,
     feishuVerificationToken: settings.feishuVerificationToken,
@@ -105,6 +108,14 @@ export function mergeCloudSettings(
       typeof cloud.collabLlmApiKey === "string"
         ? cloud.collabLlmApiKey
         : local.collabLlmApiKey,
+    devinApiKey:
+      typeof cloud.devinApiKey === "string" ? cloud.devinApiKey : local.devinApiKey,
+    devinOrgId:
+      typeof cloud.devinOrgId === "string" ? cloud.devinOrgId : local.devinOrgId,
+    devinMaxAcuLimit:
+      typeof cloud.devinMaxAcuLimit === "string"
+        ? cloud.devinMaxAcuLimit
+        : local.devinMaxAcuLimit,
     feishuAppId:
       typeof cloud.feishuAppId === "string"
         ? cloud.feishuAppId
@@ -151,6 +162,9 @@ export function loadSettings(): AppSettings {
     collabLlmEndpoint: "",
     collabLlmApiKey: "",
     collabLlmModel: "",
+    devinApiKey: "",
+    devinOrgId: "",
+    devinMaxAcuLimit: "",
     feishuAppId: "",
     feishuAppSecret: "",
     feishuVerificationToken: "",

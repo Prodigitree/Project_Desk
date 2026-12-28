@@ -10,6 +10,7 @@ const PROTECTED_SECRET_KEYS = [
   "feishuVerificationToken",
   "feishuEncryptKey",
   "collabLlmApiKey",
+  "devinApiKey",
 ] as const;
 
 const PutSettingsSchema = z.object({

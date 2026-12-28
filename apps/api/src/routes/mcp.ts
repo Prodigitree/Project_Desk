@@ -245,6 +245,22 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "desk_dispatch_devin",
+    description: "派发任务到 Devin Cloud Session（自动使用私有 D1 中的 Devin Key 与 Org ID，回写会话链接到协作室）。",
+    inputSchema: {
+      type: "object",
+      required: ["prompt"],
+      properties: {
+        prompt: { type: "string" },
+        title: { type: "string" },
+        thread_id: { type: "string", default: "main" },
+        linked_task_id: { type: "string" },
+        max_acu_limit: { type: "number" },
+        actor: { type: "string" },
+      },
+    },
+  },
 ] as const;
 
 function buildQs(params: Record<string, unknown>, keys: string[]): string {
@@ -272,7 +288,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.16.0",
+      version: "0.17.0",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     })
@@ -296,7 +312,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.16.0" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.17.0" },
         },
       });
     }
@@ -415,6 +431,9 @@ export function createMcpRouter(appRef: {
             );
             break;
           }
+          case "desk_dispatch_devin":
+            res = await callInternal("/api/v1/collab/devin/session", "POST", args);
+            break;
           default:
             return c.json({
               jsonrpc: "2.0",

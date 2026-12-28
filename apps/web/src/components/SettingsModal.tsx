@@ -29,7 +29,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.16.0";
+const CURRENT_VERSION = "0.17.0";
 
 type SettingsTab =
   | "appearance"
@@ -693,6 +693,66 @@ export function SettingsModal({
                 </div>
 
                 {/* One-click desktop AI MCP guides */}
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/40">
+                  <div>
+                    <h4 className="font-semibold text-slate-800 dark:text-slate-200">
+                      Devin 云端执行
+                    </h4>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      填写 Organization ID 自动走 v3 API，留空走 v1 API；密钥仅存私有 D1。
+                    </p>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">
+                        Organization ID（可选）
+                      </label>
+                      <input
+                        value={draft.devinOrgId}
+                        onChange={(e) => setDraft({ ...draft, devinOrgId: e.target.value })}
+                        placeholder="org-..."
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">
+                        单次 ACU 上限（可选）
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={draft.devinMaxAcuLimit}
+                        onChange={(e) =>
+                          setDraft({ ...draft, devinMaxAcuLimit: e.target.value })
+                        }
+                        placeholder="如 5"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500">Devin API Key</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type={showToken ? "text" : "password"}
+                        value={draft.devinApiKey}
+                        onChange={(e) => setDraft({ ...draft, devinApiKey: e.target.value })}
+                        placeholder="cog_... 或 apk_..."
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowToken((v) => !v)}
+                        title={showToken ? "隐藏密钥" : "明码显示"}
+                        className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900/50">
                   <h4 className="font-semibold text-slate-800 dark:text-slate-200">
                     桌面端 AI 接入配置

@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.16.0");
+    assert.equal(dump.version, "0.17.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.16.0");
+    assert.equal(exported.version, "0.17.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1038,5 +1038,99 @@ describe("Project Desk API integration", () => {
     assert.equal(mcpBody.result.isError, false);
     const mcpParsed = JSON.parse(mcpBody.result.content[0].text) as any;
     assert.equal(mcpParsed.message.dispatch_status, "done");
+  });
+
+  it("dispatches Devin v3 cloud session, logs collab action, and assigns linked task", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const gRes = await app.request(
+      "/api/v1/groups",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Daily" }),
+      },
+      env
+    );
+    const { group } = (await gRes.json()) as any;
+
+    const tRes = await app.request(
+      "/api/v1/tasks",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ group_id: group.id, title: "Fix CI test", status: "todo" }),
+      },
+      env
+    );
+    const { task } = (await tRes.json()) as any;
+
+    await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            devinApiKey: "cog_test_key",
+            devinOrgId: "org_demo_123",
+            devinMaxAcuLimit: "3",
+          },
+        }),
+      },
+      env
+    );
+
+    let capturedUrl = "";
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      capturedUrl = String(input);
+      return new Response(
+        JSON.stringify({
+          session_id: "sess_abc_99",
+          url: "https://app.devin.ai/sessions/sess_abc_99",
+          status: "working",
+          acus_consumed: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const dispatchRes = await app.request(
+        "/api/v1/collab/devin/session",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            prompt: "Fix the flaky integration test",
+            title: "Fix CI test",
+            linked_task_id: task.id,
+          }),
+        },
+        env
+      );
+      assert.equal(dispatchRes.status, 201);
+      assert.equal(
+        capturedUrl,
+        "https://api.devin.ai/v3/organizations/org_demo_123/sessions"
+      );
+      const data = (await dispatchRes.json()) as any;
+      assert.equal(data.ok, true);
+      assert.equal(data.session.session_id, "sess_abc_99");
+      assert.equal(data.message.sender, "devin");
+      assert.equal(data.message.dispatch_status, "in_progress");
+
+      const updatedTaskRes = await app.request(`/api/v1/tasks/${task.id}`, {}, env);
+      const updatedTask = (await updatedTaskRes.json()) as any;
+      assert.equal(updatedTask.task.owner_ai, "devin");
+      assert.equal(updatedTask.task.status, "in_progress");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

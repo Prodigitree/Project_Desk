@@ -27,6 +27,7 @@ interface TaskDrawerProps {
   onSave: (id: string, updates: Partial<Task>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onFetchLogs: (entityId: string) => Promise<{ readable: ReadableLog[]; ai: AiLog[] }>;
+  onDispatchDevin?: (task: Task) => Promise<void>;
 }
 
 export function TaskDrawer({
@@ -40,6 +41,7 @@ export function TaskDrawer({
   onSave,
   onDelete,
   onFetchLogs,
+  onDispatchDevin,
 }: TaskDrawerProps) {
   const [title, setTitle] = useState("");
   const [groupId, setGroupId] = useState("");
@@ -64,6 +66,7 @@ export function TaskDrawer({
     ai: [],
   });
   const [saving, setSaving] = useState(false);
+  const [dispatchingDevin, setDispatchingDevin] = useState(false);
 
   useEffect(() => {
     if (!task) return;
@@ -524,7 +527,28 @@ export function TaskDrawer({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+          <div>
+            {!offline && Boolean(settings.devinApiKey.trim()) && onDispatchDevin && (
+              <button
+                type="button"
+                disabled={dispatchingDevin}
+                onClick={async () => {
+                  setDispatchingDevin(true);
+                  try {
+                    await onDispatchDevin(task);
+                    onClose();
+                  } finally {
+                    setDispatchingDevin(false);
+                  }
+                }}
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+              >
+                {dispatchingDevin ? "派发中..." : "派给 Devin 执行"}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
           <button
             onClick={onClose}
             className="rounded-lg px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300"
@@ -538,6 +562,7 @@ export function TaskDrawer({
           >
             {saving ? "保存中..." : "保存修改"}
           </button>
+          </div>
         </div>
       </div>
     </div>

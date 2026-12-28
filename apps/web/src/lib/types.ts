@@ -127,10 +127,14 @@ export interface AppSettings {
   // AI 协作身份（含别名映射，仅存本地浏览器）
   aiActors: string[];
   actorProfiles: ActorProfile[];
-  // 讨论室在线评审模型（可选，仅存本机浏览器）
+  // 讨论室在线评审模型（可选，仅存本机浏览器或私有 D1）
   collabLlmEndpoint: string;
   collabLlmApiKey: string;
   collabLlmModel: string;
+  // Devin 云端执行（同步到私有 D1）
+  devinApiKey: string;
+  devinOrgId: string;
+  devinMaxAcuLimit: string;
   // 飞书机器人配置（同步到私有 D1）
   feishuAppId: string;
   feishuAppSecret: string;

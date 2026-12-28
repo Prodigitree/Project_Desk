@@ -270,6 +270,7 @@ export function App() {
                 next.feishuVerificationToken.trim() || merged.feishuVerificationToken,
               feishuEncryptKey: next.feishuEncryptKey.trim() || merged.feishuEncryptKey,
               collabLlmApiKey: next.collabLlmApiKey.trim() || merged.collabLlmApiKey,
+              devinApiKey: next.devinApiKey.trim() || merged.devinApiKey,
             };
             lastPulledConnRef.current = nextConnKey;
             setSettings(finalSettings);
@@ -410,7 +411,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-slate-400">v0.16.0</span>
+              <span className="text-[11px] font-medium text-slate-400">v0.17.0</span>
             </div>
           </div>
           <button
@@ -631,6 +632,11 @@ export function App() {
             }}
             onOpenSettings={() => setView("settings")}
             onNotify={showToast}
+            onDispatchDevin={async (input) => {
+              await api.dispatchDevinSession(input);
+              await refresh();
+              showToast("已派发至 Devin Cloud");
+            }}
           />
         )}
 
@@ -767,6 +773,22 @@ export function App() {
             api.getAiLogs({ entityId, limit: 20 }),
           ]);
           return { readable: r.logs, ai: a.logs };
+        }}
+        onDispatchDevin={async (task) => {
+          const prompt = [
+            `任务：${task.title}`,
+            task.next_action ? `下一步：${task.next_action}` : "",
+            task.detail_notes ? `\n补充详情：\n${task.detail_notes}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          await api.dispatchDevinSession({
+            prompt,
+            title: task.title,
+            linked_task_id: task.id,
+          });
+          await refresh();
+          showToast("已派发至 Devin Cloud");
         }}
       />
 
