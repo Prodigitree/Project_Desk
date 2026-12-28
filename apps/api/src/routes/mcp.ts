@@ -421,7 +421,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.25.11",
+      version: "0.25.12",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     });
@@ -448,7 +448,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.25.11" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.25.12" },
         },
       });
     }

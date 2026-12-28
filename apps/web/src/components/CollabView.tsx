@@ -913,7 +913,8 @@ export function CollabView({
       return (
         m.id.toLowerCase().includes(q) ||
         m.label.toLowerCase().includes(q) ||
-        m.role.toLowerCase().includes(q)
+        m.role.toLowerCase().includes(q) ||
+        m.aliases.some((a) => a.toLowerCase().includes(q))
       );
     });
   }, [mentionQuery, enabledMembers, settings.showUnconfiguredAi, settings.aiPools]);
@@ -1014,7 +1015,7 @@ export function CollabView({
     setDraft(value);
     const cursor = textareaRef.current?.selectionStart ?? value.length;
     const before = value.slice(0, cursor);
-    const match = /(?:^|\s)@([a-zA-Z0-9_-]*)$/.exec(before);
+    const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
     if (match) {
       setMentionQuery(match[1]);
       setMentionIndex(0);
@@ -1027,7 +1028,7 @@ export function CollabView({
     const cursor = textareaRef.current?.selectionStart ?? draft.length;
     const before = draft.slice(0, cursor);
     const after = draft.slice(cursor);
-    const replaced = before.replace(/@([a-zA-Z0-9_-]*)$/, `@${member.id} `);
+    const replaced = before.replace(/@([^\s@]*)$/, `@${member.id} `);
     setDraft(`${replaced}${after}`);
     setMentionQuery(null);
     window.setTimeout(() => textareaRef.current?.focus(), 0);
