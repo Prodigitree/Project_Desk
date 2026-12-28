@@ -118,14 +118,16 @@ export function ControlTowerView({
         <button
           type="button"
           onClick={() => onNavigate("calendar")}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900"
+          className="group rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-sky-300/70 hover:shadow-md dark:hover:border-sky-700/70"
         >
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-            <CalendarDays className="h-3.5 w-3.5 text-sky-500" />
+          <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
+              <CalendarDays className="h-3.5 w-3.5" />
+            </span>
             今日节奏
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="text-xl font-bold tracking-tight text-desk-ink">
               {todayYmd.slice(5)} {todayWeekday}
             </span>
           </div>
@@ -141,7 +143,7 @@ export function ControlTowerView({
                 {todayInfo.is_workday ? "工作日" : "非工作日"}
               </span>
             )}
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-desk-muted">
               {todayEvents.length} 项日程
             </span>
           </div>
@@ -150,16 +152,18 @@ export function ControlTowerView({
         <button
           type="button"
           onClick={() => onNavigate("table")}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900"
+          className="group rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-300/70 hover:shadow-md dark:hover:border-indigo-700/70"
         >
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-            <Zap className="h-3.5 w-3.5 text-indigo-500" />
+          <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
+              <Zap className="h-3.5 w-3.5" />
+            </span>
             推进中
           </div>
-          <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums tracking-tight text-desk-ink">
             {inProgressTasks.length}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-desk-muted">
             {groupedInProgress.size} 个执行方正在处理
           </div>
         </button>
@@ -167,16 +171,18 @@ export function ControlTowerView({
         <button
           type="button"
           onClick={() => onNavigate("table")}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900"
+          className="group rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-rose-300/70 hover:shadow-md dark:hover:border-rose-700/70"
         >
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-            <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
+          <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+              <AlertTriangle className="h-3.5 w-3.5" />
+            </span>
             卡点与等待
           </div>
-          <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums tracking-tight text-desk-ink">
             {blockedTasks.length}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-desk-muted">
             {longestWaitIso ? `最长等待 ${formatWaitDuration(longestWaitIso)}` : "当前无阻塞"}
           </div>
         </button>
@@ -184,16 +190,18 @@ export function ControlTowerView({
         <button
           type="button"
           onClick={() => onNavigate("collab")}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900"
+          className="group rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-amber-300/70 hover:shadow-md dark:hover:border-amber-700/70"
         >
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-            <MessageSquare className="h-3.5 w-3.5 text-amber-500" />
+          <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+              <MessageSquare className="h-3.5 w-3.5" />
+            </span>
             待处理协同
           </div>
-          <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums tracking-tight text-desk-ink">
             {activeCollab.length}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-desk-muted">
             {collabMessages.length} 条近期消息
           </div>
         </button>
@@ -202,7 +210,7 @@ export function ControlTowerView({
       {/* Main 2-column grid */}
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Left: In-progress grouped by owner AI */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:col-span-7">
+        <div className="rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:p-5 lg:col-span-7">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               推进中任务
@@ -284,7 +292,7 @@ export function ControlTowerView({
         {/* Right: Blockers + Active Collab Threads */}
         <div className="space-y-4 lg:col-span-5">
           {/* Blockers */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:p-5">
             <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
               卡点与等待
             </h2>
@@ -322,7 +330,7 @@ export function ControlTowerView({
           </div>
 
           {/* Active Collab Threads */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 活跃协同链路

@@ -2,11 +2,62 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --desk-bg: 244 246 250;
+  --desk-surface: 255 255 255;
+  --desk-surface-muted: 248 250 252;
+  --desk-border: 226 232 240;
+  --desk-ink: 15 23 42;
+  --desk-muted: 100 116 139;
+  --desk-accent: 15 23 42;
+  --desk-accent-fg: 255 255 255;
+}
+
+.dark {
+  --desk-bg: 11 16 27;
+  --desk-surface: 17 24 39;
+  --desk-surface-muted: 24 34 53;
+  --desk-border: 39 51 74;
+  --desk-ink: 241 245 249;
+  --desk-muted: 148 163 184;
+  --desk-accent: 56 189 248;
+  --desk-accent-fg: 8 47 73;
+}
+
 @layer base {
   html,
   body,
   #root {
     min-height: 100%;
+    background-color: rgb(var(--desk-bg));
+    color: rgb(var(--desk-ink));
+  }
+
+  body {
+    background-image:
+      radial-gradient(ellipse 80% 50% at 20% -10%, rgb(14 165 233 / 0.08), transparent 60%),
+      radial-gradient(ellipse 60% 45% at 85% 0%, rgb(99 102 241 / 0.07), transparent 55%);
+    background-attachment: fixed;
+  }
+
+  .dark body {
+    background-image:
+      radial-gradient(ellipse 80% 50% at 20% -10%, rgb(56 189 248 / 0.1), transparent 60%),
+      radial-gradient(ellipse 60% 45% at 85% 0%, rgb(99 102 241 / 0.1), transparent 55%);
+    background-attachment: fixed;
+  }
+}
+
+@layer components {
+  .desk-glass {
+    background-color: rgb(var(--desk-surface) / 0.82);
+    backdrop-filter: blur(16px) saturate(160%);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+  }
+
+  .desk-card {
+    background-color: rgb(var(--desk-surface));
+    border: 1px solid rgb(var(--desk-border));
   }
 }
 

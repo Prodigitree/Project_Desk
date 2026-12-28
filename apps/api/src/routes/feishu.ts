@@ -545,11 +545,11 @@ feishuRouter.post("/", async (c) => {
         tenantToken = tokenRes.token;
       }
       if (tenantToken) {
-        await replyFeishuMessage(
-          tenantToken,
-          messageId,
-          "✅ 已记录，详情请在 Project Desk 查看"
-        );
+        const replyText =
+          messageType === "audio"
+            ? "收到语音消息，暂不支持语音转文字，请长按转文字后再发送。"
+            : "✅ 已记录，详情请在 Project Desk 查看";
+        await replyFeishuMessage(tenantToken, messageId, replyText);
       }
     } catch {
       // Non-fatal: keep webhook 200 response

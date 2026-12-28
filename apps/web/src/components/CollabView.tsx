@@ -377,7 +377,7 @@ function TriageSuggestionCard({
                 <button
                   type="button"
                   onClick={() => onConfirm(a.id!)}
-                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-white text-[11px] hover:opacity-90"
+                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[11px] font-medium hover:opacity-90"
                 >
                   <Check className="w-2.5 h-2.5" /> 确认入库
                 </button>
@@ -1272,7 +1272,7 @@ export function CollabView({
               type="button"
               onClick={handleSend}
               disabled={!draft.trim() || sending || offline}
-              className="p-2 rounded-lg bg-desk-accent text-white disabled:opacity-40 hover:opacity-90 shrink-0"
+              className="p-2 rounded-lg bg-desk-accent text-desk-accentFg disabled:opacity-40 hover:opacity-90 shrink-0"
               title="发送"
             >
               <Send className="w-4 h-4" />

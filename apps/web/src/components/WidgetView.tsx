@@ -80,11 +80,11 @@ export function WidgetView({
   };
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col bg-white text-slate-900 shadow-2xl dark:bg-slate-950 dark:text-slate-100">
+    <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col border border-desk-border bg-desk-surface/90 text-desk-ink shadow-2xl backdrop-blur-xl">
       {/* Draggable Title Bar (Tauri frameless window) */}
       <div
         data-tauri-drag-region
-        className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-3.5 py-2.5 text-white dark:border-slate-800"
+        className="flex items-center justify-between border-b border-desk-border bg-slate-900/95 px-3.5 py-2.5 text-white backdrop-blur-md"
       >
         <div className="flex items-center gap-2" data-tauri-drag-region>
           <img src="/icon.svg" alt="" className="h-5 w-5 rounded" />
@@ -121,13 +121,13 @@ export function WidgetView({
       </div>
 
       {/* Group filter pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-100 px-3 py-2 dark:border-slate-800">
+      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-desk-border/70 bg-desk-surfaceMuted/60 px-3 py-2">
         <button
           onClick={() => setGroupFilter("all")}
           className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
             groupFilter === "all"
-              ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+              ? "bg-desk-accent text-desk-accentFg shadow-sm"
+              : "bg-desk-surface text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
           }`}
         >
           全部
@@ -138,8 +138,8 @@ export function WidgetView({
             onClick={() => setGroupFilter(g.id)}
             className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
               groupFilter === g.id
-                ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                : "bg-desk-surface text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
             }`}
           >
             <span
@@ -236,7 +236,7 @@ export function WidgetView({
       {/* Bottom quick-capture bar */}
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-1.5 border-t border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-900"
+        className="desk-glass flex items-center gap-1.5 border-t border-desk-border p-2.5"
       >
         <input
           value={draft}
@@ -249,12 +249,12 @@ export function WidgetView({
                 ? "请先创建项目组"
                 : "添加到收集箱..."
           }
-          className="flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+          className="flex-1 rounded-lg border border-desk-border bg-desk-surface px-2.5 py-1.5 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 disabled:opacity-50"
         />
         <button
           type="submit"
           disabled={offline || submitting || !draft.trim() || !targetGroupId}
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-sky-500 dark:text-slate-950"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-desk-accent text-desk-accentFg hover:opacity-90 disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>

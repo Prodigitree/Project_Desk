@@ -359,15 +359,15 @@ export function TaskTableView({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="desk-glass flex flex-col gap-3 rounded-2xl border border-desk-border p-3.5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative min-w-[200px] flex-1 max-w-sm">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-desk-muted" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索任务或卡点..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800"
+              className="w-full rounded-xl border border-desk-border bg-desk-surface py-1.5 pl-8 pr-3 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
             />
           </div>
 
@@ -520,9 +520,9 @@ export function TaskTableView({
         return (
           <section
             key={section.key}
-            className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
+            className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900/[0.03] px-4 py-2.5 dark:border-slate-800 dark:bg-slate-800/60">
+            <div className="flex items-center justify-between border-b border-desk-border bg-desk-surfaceMuted/80 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 {section.color && (
                   <span
@@ -530,10 +530,10 @@ export function TaskTableView({
                     style={{ backgroundColor: section.color }}
                   />
                 )}
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="text-sm font-bold text-desk-ink">
                   {section.label}
                 </h3>
-                <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                <span className="rounded-full bg-desk-bg px-2 py-0.5 text-[11px] font-medium text-desk-muted ring-1 ring-desk-border/70">
                   {section.tasks.length}
                 </span>
               </div>

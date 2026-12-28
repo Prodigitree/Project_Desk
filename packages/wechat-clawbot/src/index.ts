@@ -14,7 +14,7 @@ const ILINK_APP_ID = "bot";
 // 2.4.10 -> (2 << 16) | (4 << 8) | 10 = 132106
 const ILINK_APP_CLIENT_VERSION = 132106;
 const CHANNEL_VERSION = "2.4.10";
-const BOT_AGENT = "ProjectDesk/0.20.1";
+const BOT_AGENT = "ProjectDesk/0.21.0";
 const LONG_POLL_TIMEOUT_MS = 35_000;
 const API_TIMEOUT_MS = 15_000;
 const MAX_SEEN_IDS = 500;
@@ -567,9 +567,10 @@ async function extractMessageWithMedia(
   msg: WeixinMessage,
   apiUrl: string,
   apiToken: string
-): Promise<{ text: string; attachments: RelayAttachment[] }> {
+): Promise<{ text: string; attachments: RelayAttachment[]; needsVoiceText: boolean }> {
   const parts: string[] = [];
   const attachments: RelayAttachment[] = [];
+  let needsVoiceText = false;
 
   for (const item of msg.item_list ?? []) {
     const prefix = item.ref_msg?.title ? `[引用: ${item.ref_msg.title}] ` : "";
@@ -597,25 +598,22 @@ async function extractMessageWithMedia(
         break;
       }
       case 3: {
-        let transcript = item.voice_item?.text?.trim() || "";
-        if (!transcript && item.voice_item?.media) {
-          const buf = await downloadIlinkMedia(item.voice_item.media);
-          if (buf) {
-            transcript = await transcribeVoiceOnDesk({
-              apiUrl,
-              apiToken,
-              data: buf,
-              mime: "audio/amr",
-            });
-            const url = await uploadMediaToDesk({
-              apiUrl,
-              apiToken,
-              data: buf,
-              mime: "audio/amr",
-              name: `wx-voice-${Date.now()}.amr`,
-            });
-            if (url) {
-              attachments.push({ id: crypto.randomUUID(), kind: "audio", mime: "audio/amr", url });
+        const transcript = item.voice_item?.text?.trim() || "";
+        if (!transcript) {
+          needsVoiceText = true;
+          if (item.voice_item?.media) {
+            const buf = await downloadIlinkMedia(item.voice_item.media);
+            if (buf) {
+              const url = await uploadMediaToDesk({
+                apiUrl,
+                apiToken,
+                data: buf,
+                mime: "audio/amr",
+                name: `wx-voice-${Date.now()}.amr`,
+              });
+              if (url) {
+                attachments.push({ id: crypto.randomUUID(), kind: "audio", mime: "audio/amr", url });
+              }
             }
           }
         }
@@ -711,7 +709,7 @@ async function extractMessageWithMedia(
         break;
     }
   }
-  return { text: parts.join("\n").trim(), attachments };
+  return { text: parts.join("\n").trim(), attachments, needsVoiceText };
 }
 
 async function relayToProjectDesk(params: {
@@ -894,12 +892,15 @@ async function runDaemon(stateFile: string): Promise<void> {
           stateDirty = true;
         }
         if (msg.context_token) {
+          const outReply = extracted.needsVoiceText
+            ? "收到语音消息，暂不支持语音转文字，请长按转文字后再发送。"
+            : replyText;
           await sendWechatReply({
             baseUrl,
             token: botToken,
             toUserId: msg.from_user_id,
             contextToken: msg.context_token,
-            text: replyText,
+            text: outReply,
           }).catch((err) => {
             console.warn(`[wechat-clawbot] 发送回执出错: ${String(err)}`);
           });
