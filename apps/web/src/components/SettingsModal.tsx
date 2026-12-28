@@ -25,6 +25,7 @@ import type {
   AiTransport,
   AppSettings,
   CollabPingResponse,
+  HolidaySyncStatus,
   LlmBillingInfo,
   LlmModelInfo,
   LlmModelReasoningInfo,
@@ -41,7 +42,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.24.1";
+const CURRENT_VERSION = "0.25.0";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -356,6 +357,11 @@ export function SettingsModal({
   const [pingResult, setPingResult] = useState<CollabPingResponse | null>(null);
   const [uploadingAvatarKey, setUploadingAvatarKey] = useState<string | null>(null);
 
+  // Holiday network sync state
+  const [syncingHolidays, setSyncingHolidays] = useState(false);
+  const [holidayStatus, setHolidayStatus] = useState<HolidaySyncStatus | null>(null);
+  const [holidayMsg, setHolidayMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
   // Tests & misc
   const [checking, setChecking] = useState(false);
   const [cacheCleared, setCacheCleared] = useState(false);
@@ -399,6 +405,41 @@ export function SettingsModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tab]);
+
+  useEffect(() => {
+    if (open && tab === "calendar") {
+      const api = createApiClient(draft);
+      api
+        .getHolidayStatus(draft.holidayCountry || "CN")
+        .then((res) => setHolidayStatus(res))
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab, draft.holidayCountry]);
+
+  const handleSyncHolidays = async () => {
+    setSyncingHolidays(true);
+    setHolidayMsg(null);
+    try {
+      const api = createApiClient(draft);
+      const res = await api.syncHolidays({ country: draft.holidayCountry || "CN" });
+      setHolidayStatus(res);
+      setHolidayMsg({
+        ok: true,
+        text:
+          res.country === "NONE"
+            ? "已关闭法定节假日"
+            : `已同步 ${res.years.join("、")} 年 · 共 ${res.count} 天节假日`,
+      });
+    } catch (err) {
+      setHolidayMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSyncingHolidays(false);
+    }
+  };
 
   const handleUploadAvatar = async (key: string, file: File, onDone: (url: string) => void) => {
     setUploadingAvatarKey(key);
@@ -1000,12 +1041,14 @@ export function SettingsModal({
                 <label className="mb-2 block text-xs font-semibold text-desk-ink">
                   排版密度
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-5 gap-1.5">
                   {(
                     [
-                      { key: "comfortable", label: "舒适（推荐）" },
-                      { key: "normal", label: "标准" },
+                      { key: "ultra_compact", label: "极紧" },
                       { key: "compact", label: "紧凑" },
+                      { key: "normal", label: "标准（推荐）" },
+                      { key: "comfortable", label: "舒适" },
+                      { key: "spacious", label: "宽松" },
                     ] as const
                   ).map((densityOpt) => (
                     <button
@@ -1014,7 +1057,7 @@ export function SettingsModal({
                       onClick={() =>
                         setDraft((p) => ({ ...p, density: densityOpt.key }))
                       }
-                      className={`rounded-xl border px-3 py-2.5 text-xs font-medium transition ${
+                      className={`rounded-xl border px-2 py-2.5 text-xs font-medium transition ${
                         draft.density === densityOpt.key
                           ? "border-sky-500 bg-sky-50 text-sky-700 ring-1 ring-sky-500/30 dark:bg-sky-950/60 dark:text-sky-300"
                           : "border-desk-border bg-desk-surfaceMuted/50 text-desk-muted hover:text-desk-ink"
@@ -1090,13 +1133,86 @@ export function SettingsModal({
                 </div>
               </div>
 
+              <div className="space-y-3 rounded-xl border border-desk-border bg-desk-surfaceMuted/40 p-3.5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-desk-ink">
+                      国家 / 地区法定节假日
+                    </label>
+                    <RoundedSelect
+                      className="w-full"
+                      value={draft.holidayCountry || "CN"}
+                      onChange={(v) =>
+                        setDraft((p) => ({ ...p, holidayCountry: v }))
+                      }
+                      options={[
+                        { value: "CN", label: "中国大陆 (CN)" },
+                        { value: "HK", label: "中国香港 (HK)" },
+                        { value: "TW", label: "中国台湾 (TW)" },
+                        { value: "US", label: "美国 (US)" },
+                        { value: "JP", label: "日本 (JP)" },
+                        { value: "SG", label: "新加坡 (SG)" },
+                        { value: "GB", label: "英国 (GB)" },
+                        { value: "NONE", label: "不启用" },
+                      ]}
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end gap-1.5">
+                    <button
+                      type="button"
+                      disabled={syncingHolidays || draft.holidayCountry === "NONE"}
+                      onClick={() => void handleSyncHolidays()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-desk-border bg-desk-surface px-3 py-2 text-xs font-semibold text-desk-ink hover:bg-desk-bg disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${syncingHolidays ? "animate-spin" : ""}`}
+                      />
+                      {syncingHolidays ? "同步中…" : "联网同步节假日"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-desk-muted">
+                  <span>
+                    {holidayMsg ? (
+                      <span
+                        className={
+                          holidayMsg.ok
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-500"
+                        }
+                      >
+                        {holidayMsg.text}
+                      </span>
+                    ) : holidayStatus && holidayStatus.count > 0 ? (
+                      `已同步 ${holidayStatus.years.join("–")} 年 · ${holidayStatus.count} 天节假日`
+                    ) : draft.holidayCountry === "CN" ? (
+                      "默认内置 2026–2027 中国大陆节假日，可联网更新"
+                    ) : (
+                      "点击「联网同步节假日」拉取该地区数据"
+                    )}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-desk-border pt-2.5 text-xs">
+                  <span className="font-medium text-desk-ink">跟随法定调休补班</span>
+                  <ToggleSwitch
+                    checked={draft.followAdjustedWorkdays !== false}
+                    onChange={(checked) =>
+                      setDraft((p) => ({ ...p, followAdjustedWorkdays: checked }))
+                    }
+                    label="跟随法定调休补班"
+                  />
+                </div>
+              </div>
+
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-3.5 py-2.5 text-xs">
                 <span>
                   <span className="block font-semibold text-desk-ink">
                     显示法定节假日与调休标记
                   </span>
                   <span className="text-[11px] text-desk-muted">
-                    在日历格子内自动标注休假、调休和请假状态
+                    在日历格子内自动标注节假日、补班和请假状态
                   </span>
                 </span>
                 <input

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  type CalendarHolidayOptions,
   type CalendarOverride,
   CreateEventInputSchema,
   DateStringSchema,
@@ -171,6 +172,225 @@ scheduleRouter.delete("/events/:id", async (c) => {
 
 export const calendarRouter = new Hono<{ Bindings: Env }>();
 
+interface StoredHolidayCache {
+  country: string;
+  years: number[];
+  holidays: Record<string, string>;
+  adjustedWorkdays: Record<string, string>;
+  synced_at: string;
+}
+
+export async function loadHolidayOptionsFromDb(
+  db: Env["DB"]
+): Promise<CalendarHolidayOptions> {
+  let country = "CN";
+  let followAdjustedWorkdays = true;
+
+  try {
+    const row = (await db
+      .prepare(`SELECT value_json FROM user_settings WHERE key = 'default'`)
+      .first()) as { value_json?: string } | null;
+    if (row?.value_json) {
+      const parsed = JSON.parse(String(row.value_json)) as Record<string, unknown>;
+      if (typeof parsed.holidayCountry === "string" && parsed.holidayCountry.trim()) {
+        country = parsed.holidayCountry.trim().toUpperCase();
+      }
+      if (typeof parsed.followAdjustedWorkdays === "boolean") {
+        followAdjustedWorkdays = parsed.followAdjustedWorkdays;
+      }
+    }
+  } catch {
+    // keep defaults
+  }
+
+  let customHolidays: Record<string, string> | undefined;
+  let customAdjustedWorkdays: Record<string, string> | undefined;
+
+  if (country !== "NONE") {
+    try {
+      const cacheRow = (await db
+        .prepare(`SELECT value_json FROM user_settings WHERE key = ?`)
+        .bind(`holidays:${country}`)
+        .first()) as { value_json?: string } | null;
+      if (cacheRow?.value_json) {
+        const cache = JSON.parse(String(cacheRow.value_json)) as Partial<StoredHolidayCache>;
+        if (cache.holidays && typeof cache.holidays === "object") {
+          customHolidays = cache.holidays;
+        }
+        if (cache.adjustedWorkdays && typeof cache.adjustedWorkdays === "object") {
+          customAdjustedWorkdays = cache.adjustedWorkdays;
+        }
+      }
+    } catch {
+      // ignore invalid cache
+    }
+  }
+
+  return {
+    country,
+    followAdjustedWorkdays,
+    customHolidays,
+    customAdjustedWorkdays,
+  };
+}
+
+calendarRouter.get("/holidays/status", async (c) => {
+  const opts = await loadHolidayOptionsFromDb(c.env.DB);
+  const country = (c.req.query("country") || opts.country || "CN").trim().toUpperCase();
+  if (country === "NONE") {
+    return c.json({
+      ok: true,
+      country: "NONE",
+      years: [],
+      count: 0,
+      adjusted_count: 0,
+      synced_at: null,
+    });
+  }
+  const cacheRow = (await c.env.DB.prepare(
+    `SELECT value_json FROM user_settings WHERE key = ?`
+  )
+    .bind(`holidays:${country}`)
+    .first()) as { value_json?: string } | null;
+
+  if (!cacheRow?.value_json) {
+    return c.json({
+      ok: true,
+      country,
+      years: [],
+      count: 0,
+      adjusted_count: 0,
+      synced_at: null,
+    });
+  }
+
+  try {
+    const cache = JSON.parse(String(cacheRow.value_json)) as StoredHolidayCache;
+    return c.json({
+      ok: true,
+      country: cache.country || country,
+      years: Array.isArray(cache.years) ? cache.years : [],
+      count: Object.keys(cache.holidays ?? {}).length,
+      adjusted_count: Object.keys(cache.adjustedWorkdays ?? {}).length,
+      synced_at: cache.synced_at || null,
+    });
+  } catch {
+    return c.json({
+      ok: true,
+      country,
+      years: [],
+      count: 0,
+      adjusted_count: 0,
+      synced_at: null,
+    });
+  }
+});
+
+calendarRouter.post("/holidays/sync", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as {
+    country?: string;
+    years?: number[];
+  };
+  const opts = await loadHolidayOptionsFromDb(c.env.DB);
+  const country = (body.country || opts.country || "CN").trim().toUpperCase();
+  if (country === "NONE") {
+    return c.json({
+      ok: true,
+      country: "NONE",
+      years: [],
+      count: 0,
+      adjusted_count: 0,
+      synced_at: nowIso(),
+    });
+  }
+
+  const nowYear = new Date().getUTCFullYear();
+  const years =
+    Array.isArray(body.years) && body.years.length > 0
+      ? body.years.map((y) => Math.trunc(Number(y))).filter((y) => y >= 2020 && y <= 2035)
+      : [nowYear, nowYear + 1];
+
+  const holidays: Record<string, string> = {};
+  const adjustedWorkdays: Record<string, string> = {};
+  const syncedYears: number[] = [];
+
+  for (const year of years) {
+    try {
+      if (country === "CN") {
+        const res = await fetch(
+          `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/${year}.json`
+        );
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          days?: Array<{ name?: string; date?: string; isOffDay?: boolean }>;
+        };
+        if (Array.isArray(json.days)) {
+          for (const item of json.days) {
+            if (!item.date || !item.name) continue;
+            if (item.isOffDay) {
+              holidays[item.date] = item.name;
+            } else {
+              adjustedWorkdays[item.date] = `${item.name}调休上班`;
+            }
+          }
+          syncedYears.push(year);
+        }
+      } else {
+        const res = await fetch(
+          `https://date.nager.at/api/v3/PublicHolidays/${year}/${encodeURIComponent(country)}`
+        );
+        if (!res.ok) continue;
+        const arr = (await res.json()) as Array<{
+          date?: string;
+          localName?: string;
+          name?: string;
+        }>;
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (!item.date) continue;
+            holidays[item.date] = item.localName || item.name || "节假日";
+          }
+          syncedYears.push(year);
+        }
+      }
+    } catch {
+      // continue syncing remaining years
+    }
+  }
+
+  if (syncedYears.length === 0) {
+    return c.json({ error: `未能从网络获取 ${country} 法定节假日数据` }, 502);
+  }
+
+  const syncedAt = nowIso();
+  const cachePayload: StoredHolidayCache = {
+    country,
+    years: syncedYears,
+    holidays,
+    adjustedWorkdays,
+    synced_at: syncedAt,
+  };
+
+  await c.env.DB.prepare(
+    `INSERT INTO user_settings (key, value_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_at = excluded.updated_at`
+  )
+    .bind(`holidays:${country}`, JSON.stringify(cachePayload), syncedAt)
+    .run();
+
+  return c.json({
+    ok: true,
+    country,
+    years: syncedYears,
+    count: Object.keys(holidays).length,
+    adjusted_count: Object.keys(adjustedWorkdays).length,
+    synced_at: syncedAt,
+  });
+});
+
 calendarRouter.get("/days", async (c) => {
   const today = new Date();
   const defaultStart = formatDateUtc(today);
@@ -185,14 +405,17 @@ calendarRouter.get("/days", async (c) => {
     return c.json({ error: "start and end must be YYYY-MM-DD" }, 400);
   }
 
-  const { results: overrideRows } = await c.env.DB.prepare(
-    `SELECT * FROM calendar_overrides WHERE date >= ? AND date <= ? ORDER BY date ASC`
-  )
-    .bind(start, end)
-    .all();
+  const [{ results: overrideRows }, holidayOptions] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT * FROM calendar_overrides WHERE date >= ? AND date <= ? ORDER BY date ASC`
+    )
+      .bind(start, end)
+      .all(),
+    loadHolidayOptionsFromDb(c.env.DB),
+  ]);
 
   const overrides = (overrideRows ?? []) as unknown as CalendarOverride[];
-  const days = resolveDateRange(start, end, overrides);
+  const days = resolveDateRange(start, end, overrides, holidayOptions);
 
   const { results: eventRows } = await c.env.DB.prepare(
     `SELECT * FROM schedule_events WHERE start_at >= ? AND start_at <= ? ORDER BY start_at ASC`

@@ -175,6 +175,8 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     weekStartsOn: settings.weekStartsOn,
     timeZone: settings.timeZone,
     showHolidays: settings.showHolidays,
+    holidayCountry: settings.holidayCountry || "CN",
+    followAdjustedWorkdays: settings.followAdjustedWorkdays !== false,
     defaultLeaveNote: settings.defaultLeaveNote,
     aiMembers: settings.aiMembers,
     aiPools: settings.aiPools,
@@ -249,6 +251,14 @@ export function mergeCloudSettings(
     timeZone: cloud.timeZone || local.timeZone,
     showHolidays:
       typeof cloud.showHolidays === "boolean" ? cloud.showHolidays : local.showHolidays,
+    holidayCountry:
+      typeof cloud.holidayCountry === "string" && cloud.holidayCountry.trim()
+        ? cloud.holidayCountry.trim().toUpperCase()
+        : local.holidayCountry,
+    followAdjustedWorkdays:
+      typeof cloud.followAdjustedWorkdays === "boolean"
+        ? cloud.followAdjustedWorkdays
+        : local.followAdjustedWorkdays,
     defaultLeaveNote:
       typeof cloud.defaultLeaveNote === "string"
         ? cloud.defaultLeaveNote
@@ -333,11 +343,13 @@ export function loadSettings(): AppSettings {
     apiUrl: detectDefaultApiUrl(),
     apiToken: "",
     theme: "light",
-    density: "comfortable",
+    density: "normal",
     defaultView: "table",
     weekStartsOn: 1,
     timeZone: "Asia/Shanghai",
     showHolidays: true,
+    holidayCountry: "CN",
+    followAdjustedWorkdays: true,
     defaultLeaveNote: "请假",
     deviceId: makeDeviceId(),
     deviceName: detectDefaultDeviceName(),
@@ -397,6 +409,14 @@ export function loadSettings(): AppSettings {
       deviceId: parsed.deviceId || defaults.deviceId,
       weekStartsOn: parsed.weekStartsOn === 0 ? 0 : 1,
       timeZone: parsed.timeZone || "Asia/Shanghai",
+      holidayCountry:
+        typeof parsed.holidayCountry === "string" && parsed.holidayCountry.trim()
+          ? parsed.holidayCountry.trim().toUpperCase()
+          : "CN",
+      followAdjustedWorkdays:
+        typeof parsed.followAdjustedWorkdays === "boolean"
+          ? parsed.followAdjustedWorkdays
+          : true,
       aiMembers: members,
       aiPools: pools,
       triageModelMemberId: parsed.triageModelMemberId || "",

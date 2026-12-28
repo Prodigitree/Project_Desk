@@ -172,15 +172,26 @@ export function resolveActorLabel(
   return rawActor;
 }
 
+export interface HolidaySyncStatus {
+  ok: boolean;
+  country: string;
+  years: number[];
+  count: number;
+  adjusted_count: number;
+  synced_at: string | null;
+}
+
 export interface AppSettings {
   // 外观与阅读
   theme: "light" | "dark" | "system";
-  density: "comfortable" | "normal" | "compact";
+  density: "ultra_compact" | "compact" | "normal" | "comfortable" | "spacious";
   defaultView: ViewKey;
   // 日历与时区
   weekStartsOn: 1 | 0; // 1 = 周一（默认）, 0 = 周日
   timeZone: string; // 默认 Asia/Shanghai
   showHolidays: boolean;
+  holidayCountry: string; // 默认 CN，支持 NONE / HK / TW / US / JP / SG / GB
+  followAdjustedWorkdays: boolean; // 默认 true
   defaultLeaveNote: string;
   // 统一 AI 成员名册与命名路由池（单一点事实源）
   aiMembers: AiMemberProfile[];

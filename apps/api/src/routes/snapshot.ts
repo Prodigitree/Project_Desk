@@ -5,6 +5,7 @@ import {
   resolveDateRange,
 } from "@project-desk/shared";
 import { type Env, mapGroupRow, mapMemoryRow, mapTaskRow } from "../db.ts";
+import { loadHolidayOptionsFromDb } from "./schedule.ts";
 
 export const snapshotRouter = new Hono<{ Bindings: Env }>();
 
@@ -94,15 +95,19 @@ snapshotRouter.get("/", async (c) => {
   endDate.setUTCDate(endDate.getUTCDate() + daysCount - 1);
   const end = formatDateUtc(endDate);
 
-  const { results: ovRows } = await c.env.DB.prepare(
-    `SELECT * FROM calendar_overrides WHERE date >= ? AND date <= ? ORDER BY date ASC`
-  )
-    .bind(start, end)
-    .all();
+  const [{ results: ovRows }, holidayOptions] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT * FROM calendar_overrides WHERE date >= ? AND date <= ? ORDER BY date ASC`
+    )
+      .bind(start, end)
+      .all(),
+    loadHolidayOptionsFromDb(c.env.DB),
+  ]);
   const calendarDays = resolveDateRange(
     start,
     end,
-    (ovRows ?? []) as unknown as CalendarOverride[]
+    (ovRows ?? []) as unknown as CalendarOverride[],
+    holidayOptions
   );
 
   const { results: eventRows } = await c.env.DB.prepare(

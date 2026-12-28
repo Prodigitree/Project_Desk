@@ -102,14 +102,12 @@ export const AVATAR_PRESETS: Record<AvatarPresetKey, AvatarPresetMeta> = {
   feishu: {
     key: "feishu",
     label: "飞书",
-    iconSrc: "/icons/brands/feishu.png",
-    fullBleed: true,
+    iconSrc: "/icons/brands/feishu.svg",
   },
   wechat: {
     key: "wechat",
     label: "微信",
-    iconSrc: "/icons/brands/wechat.png",
-    fullBleed: true,
+    iconSrc: "/icons/brands/wechat.svg",
   },
   human: {
     key: "human",

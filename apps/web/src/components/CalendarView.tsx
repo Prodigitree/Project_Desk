@@ -124,6 +124,9 @@ export function CalendarView({
   const didInitialScrollRef = useRef(false);
   const prependAdjustRef = useRef<number | null>(null);
 
+  const [activeYearMonth, setActiveYearMonth] = useState<string>(() =>
+    todayStr.slice(0, 7)
+  );
   const [visibleMonthTitle, setVisibleMonthTitle] = useState<string>(() => {
     const [y, m] = todayStr.split("-").map(Number);
     return `${y} 年 ${m} 月`;
@@ -165,6 +168,12 @@ export function CalendarView({
   );
 
   useEffect(() => {
+    fetchedRangesRef.current.clear();
+    void fetchAndMergeRange(rangeStart, rangeEnd, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.holidayCountry, settings.followAdjustedWorkdays]);
+
+  useEffect(() => {
     void fetchAndMergeRange(rangeStart, rangeEnd);
   }, [rangeStart, rangeEnd, fetchAndMergeRange]);
 
@@ -201,9 +210,10 @@ export function CalendarView({
     if (!container) return;
     const rowEl = container.querySelector<HTMLElement>(`[data-week="${weekStartYmd}"]`);
     if (!rowEl) return;
-    // Place target week on row 2 (show 1 week above for context)
-    const headerHeight = 36;
-    const rowHeight = rowEl.offsetHeight || 124;
+    // Place target week on row 2 (show 1 week above for context) flush with sticky header
+    const headerEl = container.querySelector<HTMLElement>("[data-cal-header]");
+    const headerHeight = headerEl?.offsetHeight ?? 38;
+    const rowHeight = rowEl.offsetHeight || 126;
     const targetTop = Math.max(0, rowEl.offsetTop - headerHeight - rowHeight);
     container.scrollTo({ top: targetTop, behavior });
   }, []);
@@ -254,7 +264,9 @@ export function CalendarView({
         const w = r.dataset.week;
         if (w) {
           const midDay = addDays(w, 3);
-          const [yy, mm] = midDay.split("-").map(Number);
+          const ym = midDay.slice(0, 7);
+          const [yy, mm] = ym.split("-").map(Number);
+          setActiveYearMonth(ym);
           setVisibleMonthTitle(`${yy} 年 ${mm} 月`);
         }
         break;
@@ -328,6 +340,9 @@ export function CalendarView({
             <button
               type="button"
               onClick={() => {
+                setActiveYearMonth(todayStr.slice(0, 7));
+                const [y, m] = todayStr.split("-").map(Number);
+                setVisibleMonthTitle(`${y} 年 ${m} 月`);
                 scrollToWeek(currentWeekStart, "smooth");
                 setSelectedDate(todayStr);
               }}
@@ -351,8 +366,12 @@ export function CalendarView({
 
         <div className="hidden items-center gap-3 text-[11px] text-desk-muted sm:flex">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            休假 / 非工作日
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
+            法定节假日
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-slate-400" />
+            周末
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-amber-500" />
@@ -360,7 +379,7 @@ export function CalendarView({
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-sky-500" />
-            日程
+            补班 / 日程
           </span>
         </div>
       </div>
@@ -372,7 +391,10 @@ export function CalendarView({
         className="scrollbar-thin h-[calc(100vh-11.2rem)] min-h-[560px] overflow-y-auto rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
       >
         {/* Sticky Weekday Header */}
-        <div className="sticky top-0 z-10 grid grid-cols-7 border-b border-desk-border bg-desk-surfaceMuted/95 text-center text-xs font-semibold tracking-wider text-desk-muted backdrop-blur-md">
+        <div
+          data-cal-header="1"
+          className="sticky top-0 z-10 grid grid-cols-7 border-b border-desk-border bg-desk-surfaceMuted/95 text-center text-xs font-semibold tracking-wider text-desk-muted backdrop-blur-md"
+        >
           {weekdayHeaders.map((w) => (
             <div key={w} className="py-2.5">
               周{w}
@@ -402,13 +424,20 @@ export function CalendarView({
                   const dayEvents = eventsByDate.get(ymd) ?? [];
                   const visibleEvents = dayEvents.slice(0, 3);
                   const extraCount = dayEvents.length - visibleEvents.length;
+                  const isActiveMonth = ymd.slice(0, 7) === activeYearMonth;
                   const cleanLabel = d ? formatCleanDayLabel(d) : "";
 
                   const cellBg = isSelected
-                    ? "bg-sky-50/80 dark:bg-sky-950/40"
-                    : d && !d.is_workday
-                      ? "bg-desk-surfaceMuted/65 hover:bg-desk-surfaceMuted"
-                      : "hover:bg-desk-surfaceMuted/45";
+                    ? "bg-sky-50/90 dark:bg-sky-950/50"
+                    : !isActiveMonth
+                      ? "bg-slate-100/80 opacity-45 hover:opacity-75 dark:bg-slate-950/75 dark:opacity-40 dark:hover:opacity-70"
+                      : d?.day_type === "holiday"
+                        ? "bg-rose-50/85 hover:bg-rose-100/60 dark:bg-rose-950/35 dark:hover:bg-rose-950/50"
+                        : d?.day_type === "leave"
+                          ? "bg-amber-50/80 hover:bg-amber-100/60 dark:bg-amber-950/30 dark:hover:bg-amber-950/45"
+                          : d?.day_type === "weekend"
+                            ? "bg-slate-100/90 hover:bg-slate-200/60 dark:bg-slate-800/60 dark:hover:bg-slate-800/80"
+                            : "bg-white hover:bg-slate-50/80 dark:bg-slate-900/45 dark:hover:bg-slate-800/45";
 
                   return (
                     <button
@@ -426,7 +455,9 @@ export function CalendarView({
                               ? "bg-desk-accent text-desk-accentFg shadow-sm"
                               : isFirstOfMonth
                                 ? "bg-sky-100 text-sky-800 dark:bg-sky-950/80 dark:text-sky-200"
-                                : "text-desk-ink"
+                                : isActiveMonth
+                                  ? "text-desk-ink"
+                                  : "text-desk-muted"
                           }`}
                         >
                           {isFirstOfMonth && !isToday ? `${monthNum}月1日` : dayNum}
@@ -435,14 +466,18 @@ export function CalendarView({
                         {d && (settings.showHolidays || d.is_overridden) && cleanLabel && (
                           <span
                             className={`max-w-[68%] truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                              d.day_type === "leave"
-                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300"
-                                : d.is_workday
-                                  ? "bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300"
-                                  : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                              d.day_type === "holiday"
+                                ? "bg-rose-100 text-rose-700 dark:bg-rose-900/70 dark:text-rose-200"
+                                : d.day_type === "leave"
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300"
+                                  : d.day_type === "adjusted_workday"
+                                    ? "bg-sky-100 text-sky-700 dark:bg-sky-950/80 dark:text-sky-300"
+                                    : d.day_type === "weekend"
+                                      ? "bg-slate-200/80 text-slate-600 dark:bg-slate-700/70 dark:text-slate-300"
+                                      : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                             }`}
                           >
-                            {cleanLabel}
+                            {d.day_type === "adjusted_workday" ? "补班" : cleanLabel}
                           </span>
                         )}
                       </div>

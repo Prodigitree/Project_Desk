@@ -8,6 +8,7 @@ import type {
   CollabStage,
   CollabVerdict,
   DayInfo,
+  HolidaySyncStatus,
   LlmBillingInfo,
   LlmModelInfo,
   LlmUsageInfo,
@@ -215,6 +216,17 @@ export function createApiClient(settings: AppSettings) {
       }>(
         `/api/v1/calendar/days?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
       ),
+
+    getHolidayStatus: (country?: string) =>
+      reqJson<HolidaySyncStatus>(
+        `/api/v1/calendar/holidays/status${country ? `?country=${encodeURIComponent(country)}` : ""}`
+      ),
+
+    syncHolidays: (input: { country: string; years?: number[] }) =>
+      reqJson<HolidaySyncStatus>("/api/v1/calendar/holidays/sync", {
+        method: "POST",
+        body: input,
+      }),
 
     setDayOverride: (date: string, day_type: OverrideDayType, note = "") =>
       reqJson(`/api/v1/calendar/overrides/${encodeURIComponent(date)}`, {

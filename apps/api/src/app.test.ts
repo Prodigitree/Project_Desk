@@ -387,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.24.1");
+    assert.equal(dump.version, "0.25.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -695,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.24.1");
+    assert.equal(exported.version, "0.25.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1181,7 +1181,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.24.1");
+    assert.equal(((await healthRes.json()) as any).version, "0.25.0");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1224,7 +1224,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.24.1");
+    assert.equal(initData.result.serverInfo.version, "0.25.0");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -2008,6 +2008,68 @@ describe("Project Desk API integration", () => {
       assert.equal(data.members["m-local"], "offline");
       assert.equal(data.channels.feishu, "unconfigured");
       assert.equal(data.channels.wechat, "offline");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("syncs statutory holidays and respects followAdjustedWorkdays=false", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          days: [
+            { name: "元旦", date: "2026-01-01", isOffDay: true },
+            { name: "元旦", date: "2026-01-04", isOffDay: false },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )) as typeof fetch;
+
+    try {
+      const syncRes = await app.request(
+        "/api/v1/calendar/holidays/sync",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ country: "CN", years: [2026] }),
+        },
+        env
+      );
+      assert.equal(syncRes.status, 200);
+      const syncData = (await syncRes.json()) as any;
+      assert.equal(syncData.ok, true);
+      assert.equal(syncData.count, 1);
+      assert.equal(syncData.adjusted_count, 1);
+
+      await app.request(
+        "/api/v1/settings",
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            settings: { holidayCountry: "CN", followAdjustedWorkdays: false },
+          }),
+        },
+        env
+      );
+
+      const daysRes = await app.request(
+        "/api/v1/calendar/days?start=2026-01-01&end=2026-01-04",
+        {},
+        env
+      );
+      assert.equal(daysRes.status, 200);
+      const daysData = (await daysRes.json()) as any;
+      assert.equal(daysData.days[0].day_type, "holiday");
+      assert.equal(daysData.days[3].day_type, "weekend");
+      assert.equal(daysData.days[3].is_workday, false);
     } finally {
       globalThis.fetch = origFetch;
     }

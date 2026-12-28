@@ -92,9 +92,17 @@ export function formatDateUtc(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export interface CalendarHolidayOptions {
+  country?: string;
+  followAdjustedWorkdays?: boolean;
+  customHolidays?: Readonly<Record<string, string>>;
+  customAdjustedWorkdays?: Readonly<Record<string, string>>;
+}
+
 export function resolveDayInfo(
   dateStr: string,
-  override?: CalendarOverride | null
+  override?: CalendarOverride | null,
+  options?: CalendarHolidayOptions
 ): DayInfo {
   const dt = parseDateUtc(dateStr);
   const weekday = dt.getUTCDay();
@@ -149,32 +157,43 @@ export function resolveDayInfo(
     };
   }
 
-  const holidayLabel = CN_STATUTORY_HOLIDAYS[dateStr];
-  if (holidayLabel) {
-    return {
-      date: dateStr,
-      weekday,
-      weekday_label: weekdayLabel,
-      is_workday: false,
-      day_type: "holiday",
-      label: holidayLabel,
-      is_overridden: false,
-      override_note: "",
-    };
-  }
+  const country = (options?.country ?? "CN").trim().toUpperCase();
+  const followAdjusted = options?.followAdjustedWorkdays ?? true;
 
-  const adjustedLabel = CN_ADJUSTED_WORKDAYS[dateStr];
-  if (adjustedLabel) {
-    return {
-      date: dateStr,
-      weekday,
-      weekday_label: weekdayLabel,
-      is_workday: true,
-      day_type: "adjusted_workday",
-      label: adjustedLabel,
-      is_overridden: false,
-      override_note: "",
-    };
+  if (country !== "NONE") {
+    const holidayLabel =
+      options?.customHolidays?.[dateStr] ??
+      (country === "CN" ? CN_STATUTORY_HOLIDAYS[dateStr] : undefined);
+    if (holidayLabel) {
+      return {
+        date: dateStr,
+        weekday,
+        weekday_label: weekdayLabel,
+        is_workday: false,
+        day_type: "holiday",
+        label: holidayLabel,
+        is_overridden: false,
+        override_note: "",
+      };
+    }
+
+    if (followAdjusted) {
+      const adjustedLabel =
+        options?.customAdjustedWorkdays?.[dateStr] ??
+        (country === "CN" ? CN_ADJUSTED_WORKDAYS[dateStr] : undefined);
+      if (adjustedLabel) {
+        return {
+          date: dateStr,
+          weekday,
+          weekday_label: weekdayLabel,
+          is_workday: true,
+          day_type: "adjusted_workday",
+          label: adjustedLabel,
+          is_overridden: false,
+          override_note: "",
+        };
+      }
+    }
   }
 
   if (weekday === 0 || weekday === 6) {
@@ -205,7 +224,8 @@ export function resolveDayInfo(
 export function resolveDateRange(
   startDate: string,
   endDate: string,
-  overrides: readonly CalendarOverride[] = []
+  overrides: readonly CalendarOverride[] = [],
+  options?: CalendarHolidayOptions
 ): DayInfo[] {
   const start = parseDateUtc(startDate);
   const end = parseDateUtc(endDate);
@@ -223,7 +243,7 @@ export function resolveDateRange(
   let guard = 0;
   while (cursor.getTime() <= end.getTime() && guard < 370) {
     const key = formatDateUtc(cursor);
-    results.push(resolveDayInfo(key, overrideMap.get(key) ?? null));
+    results.push(resolveDayInfo(key, overrideMap.get(key) ?? null, options));
     cursor.setUTCDate(cursor.getUTCDate() + 1);
     guard += 1;
   }

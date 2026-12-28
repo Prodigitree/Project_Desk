@@ -70,4 +70,23 @@ describe("Chinese workday calendar", () => {
     assert.equal(days[3].day_type, "leave");
     assert.equal(days[4].day_type, "holiday");
   });
+
+  it("ignores adjusted workdays when followAdjustedWorkdays is false", () => {
+    const day = resolveDayInfo("2026-10-10", null, {
+      country: "CN",
+      followAdjustedWorkdays: false,
+    });
+    assert.equal(day.is_workday, false);
+    assert.equal(day.day_type, "weekend");
+  });
+
+  it("honors custom synced holidays when provided", () => {
+    const day = resolveDayInfo("2026-12-25", null, {
+      country: "US",
+      customHolidays: { "2026-12-25": "Christmas Day" },
+    });
+    assert.equal(day.is_workday, false);
+    assert.equal(day.day_type, "holiday");
+    assert.equal(day.label, "Christmas Day");
+  });
 });

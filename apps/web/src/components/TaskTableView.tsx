@@ -48,10 +48,35 @@ const PRIORITY_TEXT_CLS: Record<TaskPriority, string> = {
   p3: "text-desk-muted/60",
 };
 
-const DENSITY_ROW_PY: Record<AppSettings["density"], string> = {
-  comfortable: "py-2.5",
-  normal: "py-2",
-  compact: "py-1.5",
+const DENSITY_STYLE: Record<
+  AppSettings["density"],
+  { rowPy: string; titleCls: string; sectionGap: string }
+> = {
+  ultra_compact: {
+    rowPy: "py-1",
+    titleCls: "text-xs",
+    sectionGap: "space-y-2.5",
+  },
+  compact: {
+    rowPy: "py-1.5",
+    titleCls: "text-[13px]",
+    sectionGap: "space-y-3",
+  },
+  normal: {
+    rowPy: "py-2.5",
+    titleCls: "text-sm",
+    sectionGap: "space-y-4",
+  },
+  comfortable: {
+    rowPy: "py-3.5",
+    titleCls: "text-sm",
+    sectionGap: "space-y-5",
+  },
+  spacious: {
+    rowPy: "py-4",
+    titleCls: "text-[15px]",
+    sectionGap: "space-y-6",
+  },
 };
 
 interface TreeRow {
@@ -335,7 +360,8 @@ export function TaskTableView({
     setQuickDrafts((prev) => ({ ...prev, [sectionKey]: "" }));
   };
 
-  const rowPy = DENSITY_ROW_PY[settings.density];
+  const densityStyle = DENSITY_STYLE[settings.density] ?? DENSITY_STYLE.normal;
+  const rowPy = densityStyle.rowPy;
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -512,7 +538,7 @@ export function TaskTableView({
           没有符合条件的任务
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className={densityStyle.sectionGap}>
           {sections.map((section) => {
             const treeRows = buildTreeRows(section.tasks);
             return (
@@ -598,7 +624,7 @@ export function TaskTableView({
                             <button
                               type="button"
                               onClick={() => onSelectTask(task)}
-                              className={`min-w-0 truncate text-left text-sm transition hover:text-sky-600 dark:hover:text-sky-400 ${
+                              className={`min-w-0 truncate text-left transition hover:text-sky-600 dark:hover:text-sky-400 ${densityStyle.titleCls} ${
                                 isDone
                                   ? "text-desk-muted line-through opacity-60"
                                   : depth === 0 && descTotal > 0
