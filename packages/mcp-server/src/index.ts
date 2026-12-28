@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -37,7 +40,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.18.0",
+  version: "0.19.0",
 });
 
 // 1. Fast Global Snapshot
@@ -500,6 +503,174 @@ server.tool(
       }
     );
     return okJson(data);
+  }
+);
+
+// 10. Tri-Tool Project Alignment (Antigravity / Codex / Project Desk)
+function readCodexProjectPaths(): string[] {
+  const cfgPath = path.join(os.homedir(), ".codex", "config.toml");
+  if (!fs.existsSync(cfgPath)) return [];
+  const raw = fs.readFileSync(cfgPath, "utf8");
+  const out: string[] = [];
+  const re = /^\[projects\.['"]([^'"]+)['"]\]/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    const p = m[1].trim();
+    // Skip bare drive roots like c:\ or d:\
+    if (/^[a-zA-Z]:[\\/]?$/.test(p)) continue;
+    // Skip ephemeral Codex date scratch chats
+    if (/documents[\\/]+codex[\\/]+\d{4}-\d{2}-\d{2}[\\/]+new-chat/i.test(p)) continue;
+    out.push(p);
+  }
+  return Array.from(new Set(out));
+}
+
+function scanLocalWorkspaces(extraRoots: string[] = []): string[] {
+  const candidates = new Set<string>(readCodexProjectPaths());
+  const cwd = process.cwd();
+  if (cwd && !/^[a-zA-Z]:[\\/]?$/.test(cwd)) {
+    candidates.add(cwd);
+  }
+  for (const root of extraRoots) {
+    if (!root || !fs.existsSync(root)) continue;
+    try {
+      const entries = fs.readdirSync(root, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const full = path.join(root, entry.name);
+        if (
+          fs.existsSync(path.join(full, ".git")) ||
+          fs.existsSync(path.join(full, ".project-desk.json"))
+        ) {
+          candidates.add(full);
+        }
+      }
+    } catch {
+      // ignore unreadable dirs
+    }
+  }
+  return Array.from(candidates);
+}
+
+server.tool(
+  "desk_sync_local_projects",
+  "扫描本机 Codex（~/.codex/config.toml）与工作区目录，与 Project Desk 项目两两对齐；可选应用 workspace_path 绑定并写入 .project-desk.json 锚点。",
+  {
+    extra_roots: z.array(z.string()).optional(),
+    apply_bindings: z
+      .array(
+        z.object({
+          project_id: z.string().min(1),
+          workspace_path: z.string().min(1),
+          write_anchor_file: z.boolean().optional().default(false),
+        })
+      )
+      .optional(),
+    actor: z.string().optional(),
+  },
+  async ({ extra_roots, apply_bindings, actor }) => {
+    const projectsRes = (await client.requestJson("/api/v1/projects")) as {
+      projects?: Array<{
+        id: string;
+        name: string;
+        group_id: string;
+        workspace_path?: string | null;
+      }>;
+    };
+    const deskProjects = projectsRes.projects ?? [];
+    const applied: Array<{ project_id: string; workspace_path: string; anchor_written: boolean }> = [];
+
+    if (Array.isArray(apply_bindings) && apply_bindings.length > 0) {
+      for (const b of apply_bindings) {
+        await client.requestJson(`/api/v1/projects/${encodeURIComponent(b.project_id)}`, {
+          method: "PATCH",
+          body: {
+            workspace_path: b.workspace_path,
+            actor: actor ?? client.defaultActor,
+          },
+        });
+        let anchorWritten = false;
+        if (b.write_anchor_file && fs.existsSync(b.workspace_path)) {
+          const proj = deskProjects.find((p) => p.id === b.project_id);
+          const anchorPath = path.join(b.workspace_path, ".project-desk.json");
+          fs.writeFileSync(
+            anchorPath,
+            JSON.stringify(
+              {
+                project_id: b.project_id,
+                project_name: proj?.name ?? "",
+              },
+              null,
+              2
+            ),
+            "utf8"
+          );
+          anchorWritten = true;
+        }
+        applied.push({
+          project_id: b.project_id,
+          workspace_path: b.workspace_path,
+          anchor_written: anchorWritten,
+        });
+      }
+      return okJson({ ok: true, applied });
+    }
+
+    const localPaths = scanLocalWorkspaces(extra_roots);
+    const norm = (s: string) => s.toLowerCase().replace(/[\s_\-\\/]+/g, "");
+    const matched: Array<{ project_id: string; project_name: string; workspace_path: string }> = [];
+    const suggested: Array<{ project_id: string; project_name: string; candidate_path: string; reason: string }> = [];
+    const usedLocal = new Set<string>();
+    const usedDesk = new Set<string>();
+
+    for (const p of deskProjects) {
+      if (p.workspace_path) {
+        matched.push({
+          project_id: p.id,
+          project_name: p.name,
+          workspace_path: p.workspace_path,
+        });
+        usedDesk.add(p.id);
+        usedLocal.add(p.workspace_path.toLowerCase());
+      }
+    }
+
+    for (const p of deskProjects) {
+      if (usedDesk.has(p.id)) continue;
+      const pNorm = norm(p.name);
+      for (const lp of localPaths) {
+        if (usedLocal.has(lp.toLowerCase())) continue;
+        const base = path.basename(lp);
+        const bNorm = norm(base);
+        if (
+          bNorm &&
+          pNorm &&
+          (bNorm === pNorm || bNorm.includes(pNorm) || pNorm.includes(bNorm))
+        ) {
+          suggested.push({
+            project_id: p.id,
+            project_name: p.name,
+            candidate_path: lp,
+            reason: `名称匹配：${p.name} ↔ ${base}`,
+          });
+          usedDesk.add(p.id);
+          usedLocal.add(lp.toLowerCase());
+          break;
+        }
+      }
+    }
+
+    const local_only = localPaths.filter((lp) => !usedLocal.has(lp.toLowerCase()));
+    const desk_only = deskProjects
+      .filter((p) => !usedDesk.has(p.id))
+      .map((p) => ({ id: p.id, name: p.name, group_id: p.group_id }));
+
+    return okJson({
+      matched,
+      suggested_pairs: suggested,
+      local_only,
+      desk_only,
+    });
   }
 );
 

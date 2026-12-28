@@ -642,6 +642,27 @@ export function App() {
               await refresh();
               showToast("已向 Devin 发送追问");
             }}
+            onRetryMessage={async (id) => {
+              const res = await api.retryCollabMessage(id);
+              return res.message;
+            }}
+            onTriageMessage={async (id) => {
+              const res = await api.triageCollabMessage(id);
+              showToast("已完成在线评审拆解");
+              return res.message;
+            }}
+            onConfirmTriage={async (id, actionId) => {
+              const res = await api.confirmCollabTriage(id, actionId);
+              await refresh();
+              showToast("已确认入库");
+              return res.message;
+            }}
+            onRevertTriage={async (id, actionId) => {
+              const res = await api.revertCollabTriage(id, actionId);
+              await refresh();
+              showToast("已撤销入库");
+              return res.message;
+            }}
           />
         )}
 

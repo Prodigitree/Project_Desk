@@ -212,6 +212,86 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: "desk_create_group",
+    description: "新建项目组（部门/工作域）。",
+    inputSchema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string" },
+        description: { type: "string" },
+        color: { type: "string" },
+        sort_order: { type: "number" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_create_project",
+    description: "在指定项目组下新建项目。",
+    inputSchema: {
+      type: "object",
+      required: ["group_id", "name"],
+      properties: {
+        group_id: { type: "string" },
+        name: { type: "string" },
+        status: { type: "string", enum: ["active", "paused", "completed", "archived"] },
+        brief: { type: "string" },
+        repo_url: { type: "string" },
+        workspace_path: { type: "string" },
+        sort_order: { type: "number" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_update_project",
+    description: "更新项目信息、简报或本地工作区绑定路径（workspace_path）。",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        group_id: { type: "string" },
+        name: { type: "string" },
+        status: { type: "string", enum: ["active", "paused", "completed", "archived"] },
+        brief: { type: "string" },
+        repo_url: { type: "string" },
+        workspace_path: { type: "string" },
+        sort_order: { type: "number" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_add_decision",
+    description: "为项目新增一条关键决策记录。",
+    inputSchema: {
+      type: "object",
+      required: ["project_id", "title", "decision"],
+      properties: {
+        project_id: { type: "string" },
+        title: { type: "string" },
+        decision: { type: "string" },
+        rationale: { type: "string" },
+        decided_by: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_delete_memory",
+    description: "删除一条已失效的共享记忆。",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
     name: "desk_post_collab",
     description: "向 @多AI 协作讨论室发送消息（可带结构化评审 verdict 与关联任务 ID）。",
     inputSchema: {
@@ -305,7 +385,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.18.0",
+      version: "0.19.0",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     });
@@ -332,7 +412,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.18.0" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.19.0" },
         },
       });
     }
@@ -438,6 +518,36 @@ export function createMcpRouter(appRef: {
           case "desk_list_groups":
             res = await callInternal(
               `/api/v1/groups${buildQs(args, ["include_archived"])}`
+            );
+            break;
+          case "desk_create_group":
+            res = await callInternal("/api/v1/groups", "POST", args);
+            break;
+          case "desk_create_project":
+            res = await callInternal("/api/v1/projects", "POST", args);
+            break;
+          case "desk_update_project": {
+            const { id: projId, ...patch } = args;
+            res = await callInternal(
+              `/api/v1/projects/${encodeURIComponent(String(projId ?? ""))}`,
+              "PATCH",
+              patch
+            );
+            break;
+          }
+          case "desk_add_decision": {
+            const { project_id: projId, ...body } = args;
+            res = await callInternal(
+              `/api/v1/projects/${encodeURIComponent(String(projId ?? ""))}/decisions`,
+              "POST",
+              body
+            );
+            break;
+          }
+          case "desk_delete_memory":
+            res = await callInternal(
+              `/api/v1/memories/${encodeURIComponent(String(args.id ?? ""))}`,
+              "DELETE"
             );
             break;
           case "desk_create_event":

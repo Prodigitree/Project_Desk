@@ -75,6 +75,36 @@ settingsRouter.put("/", async (c) => {
         merged[key] = prevVal;
       }
     }
+
+    // Preserve nested secrets inside aiMembers[*] matched by id
+    if (Array.isArray(parsed.data.settings.aiMembers) && Array.isArray(existing.aiMembers)) {
+      const prevById = new Map<string, Record<string, unknown>>();
+      for (const item of existing.aiMembers) {
+        if (item && typeof item === "object" && typeof (item as Record<string, unknown>).id === "string") {
+          prevById.set(String((item as Record<string, unknown>).id).trim().toLowerCase(), item as Record<string, unknown>);
+        }
+      }
+      merged.aiMembers = parsed.data.settings.aiMembers.map((raw) => {
+        if (!raw || typeof raw !== "object") return raw;
+        const member = { ...(raw as Record<string, unknown>) };
+        const id = typeof member.id === "string" ? member.id.trim().toLowerCase() : "";
+        const prev = id ? prevById.get(id) : undefined;
+        if (!prev) return member;
+        for (const secretField of ["apiKey", "webhookSecret"] as const) {
+          const incomingVal = member[secretField];
+          const prevVal = prev[secretField];
+          const incomingEmpty =
+            incomingVal === undefined ||
+            incomingVal === null ||
+            (typeof incomingVal === "string" && incomingVal.trim() === "");
+          const hasPrev = typeof prevVal === "string" && prevVal.trim() !== "";
+          if (incomingEmpty && hasPrev) {
+            member[secretField] = prevVal;
+          }
+        }
+        return member;
+      });
+    }
   }
 
   const now = nowIso();

@@ -1,17 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Brain,
   Check,
-  CheckCircle2,
-  Copy,
+  ChevronDown,
+  ChevronRight,
+  CornerUpLeft,
+  Eye,
+  FileText,
+  Film,
+  Hash,
+  Image as ImageIcon,
+  Inbox,
   ListPlus,
-  MessageSquare,
   RefreshCw,
+  RotateCcw,
+  Search,
   Send,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
+  AiMemberProfile,
   AppSettings,
   CollabDispatchStatus,
   CollabMessage,
@@ -23,8 +34,14 @@ import type {
 } from "../lib/types";
 import { resolveActorLabel } from "../lib/types";
 import { formatDateTimeInTz } from "../lib/time";
-import { RoundedSelect } from "./RoundedSelect";
-import type { MemoryCategory, MemoryScope, TaskPriority, TaskStatus } from "@project-desk/shared";
+import type {
+  CollabAttachment,
+  CollabTriageAction,
+  MemoryCategory,
+  MemoryScope,
+  TaskPriority,
+  TaskStatus,
+} from "@project-desk/shared";
 
 interface CollabViewProps {
   groups: ProjectGroup[];
@@ -83,73 +100,227 @@ interface CollabViewProps {
     sessionId: string,
     input: { message: string; thread_id?: string }
   ) => Promise<void>;
+  onRetryMessage?: (id: string) => Promise<CollabMessage>;
+  onTriageMessage?: (id: string) => Promise<CollabMessage>;
+  onConfirmTriage?: (id: string, actionId: string) => Promise<CollabMessage>;
+  onRevertTriage?: (id: string, actionId: string) => Promise<CollabMessage>;
 }
 
-function extractDevinSessionId(content: string): string | null {
-  const m1 = /Session ID[：:]\s*([a-zA-Z0-9_-]+)/i.exec(content);
-  if (m1?.[1]) return m1[1];
-  const m2 = /app\.devin\.ai\/sessions\/([a-zA-Z0-9_-]+)/i.exec(content);
-  if (m2?.[1]) return m2[1];
-  return null;
-}
-
-const STAGE_META: Record<CollabStage, { label: string; badge: string }> = {
-  proposal: {
-    label: "提出想法",
-    badge: "bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300",
-  },
-  review: {
-    label: "评审意见",
-    badge: "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300",
-  },
-  action: {
-    label: "执行同步",
-    badge: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300",
-  },
-  note: {
-    label: "随手记",
-    badge: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-  },
+const SOURCE_PILLS: Record<string, string> = {
+  feishu: "飞书",
+  wechat: "微信",
+  mcp: "MCP",
+  api: "API",
 };
 
-const REC_META: Record<string, { label: string; badge: string }> = {
-  go: { label: "推荐推进", badge: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" },
-  revise: { label: "需调整", badge: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300" },
-  defer: { label: "暂缓", badge: "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300" },
-  drop: { label: "建议放弃", badge: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300" },
-};
+function MergedChatCard({
+  title,
+  nodes,
+}: {
+  title?: string;
+  nodes: Array<Record<string, unknown>>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = nodes.slice(0, 3);
 
-function renderContentWithMentions(content: string) {
-  const parts = content.split(/(@[a-zA-Z0-9_-]+)/g);
-  return parts.map((part, idx) =>
-    /^@[a-zA-Z0-9_-]+$/.test(part) ? (
-      <span
-        key={idx}
-        className="mx-0.5 inline-block rounded bg-indigo-50 px-1.5 py-0.2 font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
+  const renderNode = (node: Record<string, unknown>, idx: number, depth = 0) => {
+    const sender = String(node.sender ?? "成员");
+    const ts = node.timestamp ? String(node.timestamp) : "";
+    const content = String(node.content ?? "");
+    const children = Array.isArray(node.children)
+      ? (node.children as Array<Record<string, unknown>>)
+      : [];
+    return (
+      <div
+        key={`${idx}-${depth}`}
+        className={depth > 0 ? "ml-3 pl-2.5 border-l border-desk-border mt-1" : "py-1"}
       >
-        {part}
-      </span>
-    ) : (
-      <span key={idx}>{part}</span>
-    )
+        <div className="text-[11px] text-desk-muted flex items-center gap-1.5">
+          <span className="font-medium text-desk-ink">{sender}</span>
+          {ts && <span>{ts}</span>}
+        </div>
+        <div className="text-xs text-desk-ink/90 whitespace-pre-wrap">{content}</div>
+        {children.map((ch, i) => renderNode(ch, i, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="mt-2 rounded-xl border border-desk-border bg-desk-bg/60 overflow-hidden max-w-xl">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-desk-bg"
+      >
+        <div className="min-w-0">
+          <div className="text-xs font-medium text-desk-ink truncate">
+            {title || "合并转发的聊天记录"}
+          </div>
+          {!expanded && (
+            <div className="mt-1 space-y-0.5">
+              {preview.map((n, i) => (
+                <div key={i} className="text-[11px] text-desk-muted truncate">
+                  {String(n.sender ?? "成员")}: {String(n.content ?? "")}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="shrink-0 ml-2 flex items-center gap-1 text-[11px] text-desk-muted">
+          <span>{nodes.length} 条</span>
+          {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        </div>
+      </button>
+      {expanded && (
+        <div className="px-3 pb-2.5 border-t border-desk-border/70 max-h-80 overflow-y-auto divide-y divide-desk-border/40">
+          {nodes.map((n, i) => renderNode(n, i))}
+        </div>
+      )}
+    </div>
   );
 }
 
-const SOURCE_META: Record<string, { label: string; badge: string }> = {
-  feishu: { label: "飞书", badge: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300" },
-  wechat: { label: "微信", badge: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" },
-  mcp: { label: "MCP", badge: "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300" },
-  api: { label: "API", badge: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" },
-  web: { label: "Web", badge: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" },
-};
+function AttachmentStrip({
+  attachments,
+  onPreviewImage,
+}: {
+  attachments: CollabAttachment[];
+  onPreviewImage: (url: string) => void;
+}) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {attachments.map((att) => {
+        if (att.kind === "image") {
+          if (att.url) {
+            return (
+              <button
+                key={att.id}
+                type="button"
+                onClick={() => onPreviewImage(att.url!)}
+                className="rounded-lg overflow-hidden border border-desk-border hover:opacity-90"
+              >
+                <img
+                  src={att.url}
+                  alt={att.name || "图片"}
+                  className="max-h-48 max-w-xs object-cover"
+                />
+              </button>
+            );
+          }
+          return (
+            <div
+              key={att.id}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg text-xs text-desk-muted"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>图片附件{att.key ? ` (${att.key.slice(0, 12)}…)` : ""} · 待 R2 接入</span>
+            </div>
+          );
+        }
+        if (att.kind === "video") {
+          if (att.url) {
+            return (
+              <video
+                key={att.id}
+                src={att.url}
+                controls
+                className="max-h-56 rounded-lg border border-desk-border"
+              />
+            );
+          }
+          return (
+            <div
+              key={att.id}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg text-xs text-desk-muted"
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>视频附件{att.name ? ` · ${att.name}` : ""} · 待 R2 接入</span>
+            </div>
+          );
+        }
+        return (
+          <div
+            key={att.id}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg text-xs text-desk-muted"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>{att.name || att.kind}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
-const DISPATCH_OPTIONS = [
-  { value: "none", label: "无状态" },
-  { value: "pending", label: "待接单" },
-  { value: "in_progress", label: "进行中" },
-  { value: "review", label: "待验收" },
-  { value: "done", label: "已完成" },
-];
+function TriageSuggestionCard({
+  actions,
+  onConfirm,
+  onRevert,
+}: {
+  actions: CollabTriageAction[];
+  onConfirm: (actionId: string) => void;
+  onRevert: (actionId: string) => void;
+}) {
+  const actionLabel: Record<string, string> = {
+    create_task: "创建任务",
+    dispatch_ai: "指派 AI",
+    save_memory: "沉淀记忆",
+    chat_only: "仅作记录",
+  };
+  return (
+    <div className="mt-2 p-2.5 rounded-xl border border-desk-accent/30 bg-desk-accent/5 space-y-1.5 max-w-xl">
+      <div className="text-[11px] font-medium text-desk-accent flex items-center gap-1">
+        <Sparkles className="w-3 h-3" /> 在线评审拆解建议
+      </div>
+      {actions.map((a, i) => (
+        <div
+          key={a.id || i}
+          className="flex flex-wrap items-center justify-between gap-2 text-xs bg-desk-surface rounded-lg px-2.5 py-1.5 border border-desk-border/70"
+        >
+          <div className="min-w-0">
+            <span className="font-medium text-desk-ink mr-1.5">
+              [{actionLabel[a.action] || a.action}]
+            </span>
+            <span className="text-desk-ink/90">
+              {a.title || a.summary || (a.target_ai ? `@${a.target_ai}` : "")}
+            </span>
+            {a.reason && (
+              <div className="text-[11px] text-desk-muted truncate">{a.reason}</div>
+            )}
+          </div>
+          {a.id && (
+            <div className="shrink-0 flex items-center gap-1">
+              {a.status === "confirmed" ? (
+                <>
+                  <span className="text-[11px] text-emerald-600">已入库</span>
+                  {a.created_entity_id && (
+                    <button
+                      type="button"
+                      onClick={() => onRevert(a.id!)}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-desk-border text-[11px] text-desk-muted hover:text-desk-ink"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" /> 撤销
+                    </button>
+                  )}
+                </>
+              ) : a.status === "reverted" ? (
+                <span className="text-[11px] text-desk-muted">已撤销</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onConfirm(a.id!)}
+                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-white text-[11px] hover:opacity-90"
+                >
+                  <Check className="w-2.5 h-2.5" /> 确认入库
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function CollabView({
   groups,
@@ -159,695 +330,594 @@ export function CollabView({
   onFetchMessages,
   onPostMessage,
   onUpdateMessage,
-  onRunReview,
   onDeleteMessage,
   onCreateTaskFromMsg,
   onCreateMemoryFromMsg,
   onOpenSettings,
   onNotify,
-  onDispatchDevin,
-  onMessageDevin,
+  onRetryMessage,
+  onTriageMessage,
+  onConfirmTriage,
+  onRevertTriage,
 }: CollabViewProps) {
   const [threadId, setThreadId] = useState("main");
-  const [mentionFilter, setMentionFilter] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<"all" | "ai" | "im">("all");
   const [messages, setMessages] = useState<CollabMessage[]>([]);
   const [loading, setLoading] = useState(false);
+  const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
-  const [stage, setStage] = useState<CollabStage>("proposal");
   const [sending, setSending] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
-  const threadOptions = useMemo(
-    () => [
-      { value: "main", label: "全局讨论" },
-      ...projects.map((p) => {
-        const g = groups.find((x) => x.id === p.group_id);
-        return {
-          value: `project:${p.id}`,
-          label: g ? `${g.name} / ${p.name}` : p.name,
-        };
-      }),
-    ],
-    [groups, projects]
+  // @mention autocomplete state
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const enabledMembers = useMemo<AiMemberProfile[]>(
+    () => (settings.aiMembers ?? []).filter((m) => m.enabled !== false),
+    [settings.aiMembers]
   );
 
-  const mentionOptions = useMemo(
-    () => [
-      { value: "", label: "全部 @对象" },
-      ...settings.actorProfiles.map((p) => ({
-        value: p.id,
-        label: `@${p.label}`,
-      })),
-    ],
-    [settings.actorProfiles]
-  );
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return enabledMembers.filter(
+      (m) =>
+        m.id.toLowerCase().includes(q) ||
+        m.label.toLowerCase().includes(q) ||
+        m.role.toLowerCase().includes(q)
+    );
+  }, [mentionQuery, enabledMembers]);
 
-  const load = useCallback(async () => {
+  const loadMessages = useCallback(async () => {
+    if (offline) return;
     setLoading(true);
-    setErrorMsg(null);
     try {
-      const list = await onFetchMessages({
-        threadId,
-        mention: mentionFilter || undefined,
-        source: sourceFilter === "all" ? undefined : sourceFilter,
-      });
+      const list = await onFetchMessages({ threadId });
       setMessages(list);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "加载讨论消息失败");
+      onNotify(`加载消息失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLoading(false);
     }
-  }, [onFetchMessages, threadId, mentionFilter, sourceFilter]);
+  }, [offline, onFetchMessages, threadId, onNotify]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    loadMessages();
+  }, [loadMessages]);
 
-  const hasLlmConfig = Boolean(
-    settings.collabLlmEndpoint.trim() &&
-      settings.collabLlmApiKey.trim() &&
-      settings.collabLlmModel.trim()
-  );
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, threadId]);
+
+  const filteredMessages = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (m) =>
+        m.content.toLowerCase().includes(q) ||
+        m.sender.toLowerCase().includes(q) ||
+        resolveActorLabel(m.sender, enabledMembers).toLowerCase().includes(q)
+    );
+  }, [messages, search, enabledMembers]);
+
+  const repliedParentIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of messages) {
+      if (m.reply_to_id) set.add(m.reply_to_id);
+    }
+    return set;
+  }, [messages]);
+
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    const cursor = textareaRef.current?.selectionStart ?? value.length;
+    const before = value.slice(0, cursor);
+    const match = /(?:^|\s)@([a-zA-Z0-9_-]*)$/.exec(before);
+    if (match) {
+      setMentionQuery(match[1]);
+      setMentionIndex(0);
+    } else {
+      setMentionQuery(null);
+    }
+  };
+
+  const applyMention = (member: AiMemberProfile) => {
+    const cursor = textareaRef.current?.selectionStart ?? draft.length;
+    const before = draft.slice(0, cursor);
+    const after = draft.slice(cursor);
+    const replaced = before.replace(/@([a-zA-Z0-9_-]*)$/, `@${member.id} `);
+    setDraft(`${replaced}${after}`);
+    setMentionQuery(null);
+    window.setTimeout(() => textareaRef.current?.focus(), 0);
+  };
 
   const handleSend = async () => {
-    if (!draft.trim() || offline) return;
+    const content = draft.trim();
+    if (!content || sending || offline) return;
     setSending(true);
-    setErrorMsg(null);
     try {
       await onPostMessage({
         thread_id: threadId,
         sender: "human",
         source: "web",
-        device_name: settings.deviceName,
-        content: draft.trim(),
-        stage,
+        device_name: settings.deviceName || "浏览器",
+        content,
+        stage: "proposal",
       });
       setDraft("");
-      await load();
-      onNotify("已发送到协作讨论室");
+      setMentionQuery(null);
+      await loadMessages();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "发送失败");
+      onNotify(`发送失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setSending(false);
     }
   };
 
-  const [lastReviewUsage, setLastReviewUsage] = useState<{
-    model?: string;
-    usage?: LlmUsageInfo | null;
-  } | null>(null);
-  const [dispatchingDevin, setDispatchingDevin] = useState(false);
-  const [replyDevinMsgId, setReplyDevinMsgId] = useState<string | null>(null);
-  const [devinReplyText, setDevinReplyText] = useState("");
-  const [sendingDevinReply, setSendingDevinReply] = useState(false);
-  const [replyingMsgId, setReplyingMsgId] = useState<string | null>(null);
-
-  const handleReplyWithAi = async (msg: CollabMessage) => {
-    if (!hasLlmConfig || offline) return;
-    setReplyingMsgId(msg.id);
-    setErrorMsg(null);
-    try {
-      const activeProject = threadId.startsWith("project:")
-        ? projects.find((p) => `project:${p.id}` === threadId)
-        : null;
-      const reviewRes = await onRunReview({
-        thread_id: threadId,
-        content: msg.content,
-        llm_endpoint: settings.collabLlmEndpoint.trim(),
-        llm_api_key: settings.collabLlmApiKey.trim(),
-        llm_model: settings.collabLlmModel.trim(),
-        system_context: activeProject
-          ? `当前项目：${activeProject.name}\n简报：${activeProject.brief}`
-          : undefined,
-      });
-      if (reviewRes && (reviewRes.model || reviewRes.usage)) {
-        setLastReviewUsage({ model: reviewRes.model, usage: reviewRes.usage });
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionQuery !== null && mentionSuggestions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionSuggestions.length);
+        return;
       }
-      await load();
-      onNotify("已完成 AI 回复");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "AI 回复失败");
-    } finally {
-      setReplyingMsgId(null);
-    }
-  };
-
-  const formatWaitLabel = (iso: string) => {
-    const ms = Date.now() - Date.parse(iso);
-    if (!Number.isFinite(ms) || ms < 60_000) return "刚刚";
-    const h = Math.floor(ms / 3_600_000);
-    if (h < 1) return `等待 ${Math.floor(ms / 60_000)}m`;
-    if (h < 24) return `等待 ${h}h`;
-    return `等待 ${Math.floor(h / 24)}天`;
-  };
-
-  const handleAiReview = async () => {
-    if (!draft.trim() || offline) return;
-    if (!hasLlmConfig) {
-      setErrorMsg("尚未配置在线评审模型：可点击「复制评审提示词」交给外置 AI，或去设置中心填写 OpenAI 兼容接口。");
-      return;
-    }
-    setReviewing(true);
-    setErrorMsg(null);
-    try {
-      // Save user's proposal first, then run reviewer
-      const userContent = draft.trim();
-      await onPostMessage({
-        thread_id: threadId,
-        sender: "human",
-        content: userContent,
-        stage: "proposal",
-      });
-      const activeProject = threadId.startsWith("project:")
-        ? projects.find((p) => `project:${p.id}` === threadId)
-        : null;
-      const reviewRes = await onRunReview({
-        thread_id: threadId,
-        content: userContent,
-        llm_endpoint: settings.collabLlmEndpoint.trim(),
-        llm_api_key: settings.collabLlmApiKey.trim(),
-        llm_model: settings.collabLlmModel.trim(),
-        system_context: activeProject
-          ? `当前项目：${activeProject.name}\n简报：${activeProject.brief}`
-          : undefined,
-      });
-      if (reviewRes && (reviewRes.model || reviewRes.usage)) {
-        setLastReviewUsage({ model: reviewRes.model, usage: reviewRes.usage });
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex(
+          (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length
+        );
+        return;
       }
-      setDraft("");
-      await load();
-      onNotify("已完成 AI 可行性与价值增量评审");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "评审失败");
-    } finally {
-      setReviewing(false);
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        applyMention(mentionSuggestions[mentionIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        setMentionQuery(null);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
     }
   };
 
-  const copyReviewPrompt = async (key: string, content: string) => {
-    const prompt = [
-      `请先作为 Daily: Project Desk 的协作评审员评估以下想法（thread: ${threadId}）：`,
-      "",
-      content,
-      "",
-      "请按四项输出：",
-      "1. 合理性：是否切中真实需求？",
-      "2. 可行性：成本、依赖与风险如何？",
-      "3. 价值与增量：相比现状提升在哪里？",
-      "4. 建议结论（推荐推进 / 需调整 / 暂缓 / 建议放弃）与建议分工（@antigravity / @codex / @gemini / @deepseek）。",
-      "如已连接 MCP，可直接调用 desk_post_collab(stage='review', verdict=...) 回写结果。",
-    ].join("\n");
-    await navigator.clipboard.writeText(prompt);
-    setCopiedId(key);
-    onNotify("已复制评审提示词");
-    setTimeout(() => setCopiedId(null), 1800);
-  };
+  const renderReactionBar = (msg: CollabMessage) => {
+    if (!msg.mentions || msg.mentions.length === 0) return null;
+    const hasChildReply = repliedParentIds.has(msg.id);
+    const mentionedMembers = msg.mentions
+      .map((id) =>
+        enabledMembers.find(
+          (m) =>
+            m.id.toLowerCase() === id.toLowerCase() ||
+            m.aliases.some((a) => a.toLowerCase() === id.toLowerCase())
+        )
+      )
+      .filter(Boolean) as AiMemberProfile[];
+    const allPassive =
+      mentionedMembers.length > 0 && mentionedMembers.every((m) => !m.autoReply);
+    const ageMs = Date.now() - new Date(msg.created_at).getTime();
+    const timedOut = msg.dispatch_status === "in_progress" && ageMs > 3 * 60 * 1000;
 
-  const handleTurnIntoTask = async (m: CollabMessage) => {
-    const activeProject = threadId.startsWith("project:")
-      ? projects.find((p) => `project:${p.id}` === threadId)
-      : null;
-    const targetGroupId = activeProject?.group_id ?? groups[0]?.id;
-    if (!targetGroupId) {
-      onNotify("请先创建项目组");
-      return;
+    if (hasChildReply || msg.dispatch_status === "review" || msg.dispatch_status === "done") {
+      return (
+        <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50">
+          <span>👌 已回复</span>
+        </div>
+      );
     }
-    const title = m.content.split("\n")[0].replace(/^@[a-zA-Z0-9_-]+\s*/, "").slice(0, 60) || "协作转入任务";
-    const owner = m.verdict?.suggested_owners[0] ?? m.mentions[0] ?? null;
-    await onCreateTaskFromMsg({
-      group_id: targetGroupId,
-      project_id: activeProject?.id ?? null,
-      title,
-      status: "todo",
-      priority: "p2",
-      owner_ai: owner,
-      detail_notes: m.content,
-    });
-  };
 
-  const handleTurnIntoMemory = async (m: CollabMessage) => {
-    const title = m.content.split("\n")[0].slice(0, 50) || "协作讨论结论";
-    await onCreateMemoryFromMsg({
-      scope: "global",
-      category: "context",
-      title,
-      content: m.content,
-    });
-  };
-
-  return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      {/* Header & filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2">
-          <MessageSquare className="h-4 w-4 text-sky-500" />
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              @多AI 协作讨论室
-            </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              @ 指定 AI 发起讨论或评审，实时同步至 MCP
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800">
-            {(
-              [
-                ["all", "全部"],
-                ["ai", "AI 协作"],
-                ["im", "飞书 / 微信"],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setSourceFilter(val)}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                  sourceFilter === val
-                    ? "bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100"
-                    : "text-slate-500"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <RoundedSelect
-            value={threadId}
-            onChange={setThreadId}
-            options={threadOptions}
-          />
-          <RoundedSelect
-            value={mentionFilter}
-            onChange={setMentionFilter}
-            options={mentionOptions}
-          />
-          <button
-            onClick={() => void load()}
-            disabled={loading}
-            title="刷新讨论"
-            className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
-      </div>
-
-      {errorMsg && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-          <span>{errorMsg}</span>
-          {!hasLlmConfig && (
+    if (msg.dispatch_status === "failed") {
+      return (
+        <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 border border-red-200/70 dark:border-red-800/50">
+          <AlertTriangle className="w-3 h-3" />
+          <span>触发失败{msg.dispatch_error ? `：${msg.dispatch_error}` : ""}</span>
+          {onRetryMessage && (
             <button
-              onClick={onOpenSettings}
-              className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 shadow-sm hover:bg-rose-100 dark:bg-slate-900 dark:text-rose-300"
+              type="button"
+              onClick={async () => {
+                const updated = await onRetryMessage(msg.id);
+                setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+              }}
+              className="underline font-medium hover:opacity-80"
             >
-              去配置评审模型
+              重试
             </button>
           )}
         </div>
-      )}
+      );
+    }
 
-      {/* Messages feed */}
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        {messages.map((m) => {
-          const st = STAGE_META[m.stage] ?? STAGE_META.note;
-          const rec = m.verdict ? REC_META[m.verdict.recommendation] ?? REC_META.revise : null;
-          return (
-            <article
-              key={m.id}
-              className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 text-xs transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/40"
+    if (msg.dispatch_status === "in_progress") {
+      return (
+        <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/50">
+          <Eye className="w-3 h-3" />
+          <span>{timedOut ? "已触达，超时未回" : "已触达，处理中…"}</span>
+          {timedOut && onRetryMessage && (
+            <button
+              type="button"
+              onClick={async () => {
+                const updated = await onRetryMessage(msg.id);
+                setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+              }}
+              className="underline font-medium"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    {resolveActorLabel(m.sender, settings.actorProfiles)}
-                  </span>
-                  {(() => {
-                    const src = SOURCE_META[m.source] ?? SOURCE_META.web;
-                    return (
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${src.badge}`}>
-                        {m.source === "web" && m.device_name ? m.device_name : src.label}
-                      </span>
-                    );
-                  })()}
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${st.badge}`}>
-                    {st.label}
-                  </span>
-                  {rec && (
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${rec.badge}`}>
-                      {rec.label}
-                    </span>
-                  )}
-                  {(m.mentions.length > 0 || m.linked_task_id || m.dispatch_status !== "none") && !offline && (
-                    <RoundedSelect
-                      size="xs"
-                      value={m.dispatch_status}
-                      onChange={async (v) => {
-                        const updated = await onUpdateMessage(m.id, {
-                          dispatch_status: v as CollabDispatchStatus,
+              重试
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (msg.dispatch_status === "pending") {
+      return (
+        <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          <Inbox className="w-3 h-3" />
+          <span>{allPassive ? "待 MCP 拉取" : "等待触达"}</span>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const currentChannelName = useMemo(() => {
+    if (threadId === "main") return "全局中枢";
+    const proj = projects.find((p) => p.id === threadId);
+    return proj ? proj.name : threadId;
+  }, [threadId, projects]);
+
+  return (
+    <div className="h-[calc(100vh-112px)] min-h-[520px] flex rounded-2xl border border-desk-border bg-desk-surface overflow-hidden">
+      {/* Left narrow channel sidebar */}
+      <aside className="hidden md:flex w-52 shrink-0 flex-col border-r border-desk-border bg-desk-bg/40">
+        <div className="px-3 py-3 border-b border-desk-border text-xs font-semibold text-desk-ink">
+          频道
+        </div>
+        <div className="flex-1 overflow-y-auto p-2 space-y-3">
+          <button
+            type="button"
+            onClick={() => setThreadId("main")}
+            className={`w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+              threadId === "main"
+                ? "bg-desk-surface text-desk-ink font-medium shadow-sm border border-desk-border"
+                : "text-desk-muted hover:text-desk-ink hover:bg-desk-surface/60"
+            }`}
+          >
+            <Hash className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">全局中枢</span>
+          </button>
+
+          {groups.map((g) => {
+            const gProjects = projects.filter((p) => p.group_id === g.id);
+            if (gProjects.length === 0) return null;
+            return (
+              <div key={g.id} className="space-y-0.5">
+                <div className="px-2.5 text-[10px] font-medium uppercase tracking-wider text-desk-muted">
+                  {g.name}
+                </div>
+                {gProjects.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setThreadId(p.id)}
+                    className={`w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                      threadId === p.id
+                        ? "bg-desk-surface text-desk-ink font-medium shadow-sm border border-desk-border"
+                        : "text-desk-muted hover:text-desk-ink hover:bg-desk-surface/60"
+                    }`}
+                  >
+                    <Hash className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{p.name}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="m-2 px-2.5 py-1.5 rounded-lg border border-desk-border text-[11px] text-desk-muted hover:text-desk-ink hover:bg-desk-surface"
+        >
+          管理 AI 成员与通道
+        </button>
+      </aside>
+
+      {/* Main chat pane */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Minimal top bar */}
+        <div className="px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Hash className="w-4 h-4 text-desk-muted shrink-0" />
+            <span className="font-semibold text-sm text-desk-ink truncate">
+              {currentChannelName}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-desk-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="搜索消息…"
+                className="w-40 sm:w-52 pl-8 pr-2.5 py-1 rounded-lg border border-desk-border bg-desk-bg text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={loadMessages}
+              className="p-1.5 rounded-lg border border-desk-border text-desk-muted hover:text-desk-ink"
+              title="刷新"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Message stream */}
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-1">
+          {filteredMessages.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-xs text-desk-muted">
+              暂无消息，输入 <code className="mx-1 px-1 rounded bg-desk-bg">@</code> 可直接呼叫设置中的 AI 成员
+            </div>
+          ) : (
+            filteredMessages.map((msg) => {
+              const displayName = resolveActorLabel(msg.sender, enabledMembers);
+              const initial = (displayName || msg.sender || "?").slice(0, 1).toUpperCase();
+              const sourcePill = SOURCE_PILLS[msg.source];
+              return (
+                <div
+                  key={msg.id}
+                  className="group relative flex items-start gap-3 px-2.5 py-2 rounded-xl hover:bg-desk-bg/60 transition-colors"
+                >
+                  {/* Hover-only floating action bar */}
+                  <div className="hidden group-hover:flex items-center gap-0.5 absolute right-2 -top-2.5 px-1 py-0.5 rounded-lg border border-desk-border bg-desk-surface shadow-sm z-10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraft((prev) => `${prev ? `${prev} ` : ""}@${msg.sender} `);
+                        textareaRef.current?.focus();
+                      }}
+                      className="p-1 rounded hover:bg-desk-bg text-desk-muted hover:text-desk-ink"
+                      title="回复"
+                    >
+                      <CornerUpLeft className="w-3.5 h-3.5" />
+                    </button>
+                    {onTriageMessage && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const updated = await onTriageMessage(msg.id);
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === updated.id ? updated : m))
+                            );
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        className="p-1 rounded hover:bg-desk-bg text-desk-muted hover:text-desk-accent"
+                        title="评审拆解"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const fallbackGroup =
+                          groups.find((g) => g.id === "inbox-unassigned")?.id ||
+                          groups[0]?.id;
+                        if (!fallbackGroup) return;
+                        await onCreateTaskFromMsg({
+                          group_id: fallbackGroup,
+                          project_id: threadId !== "main" ? threadId : null,
+                          title: (msg.content.split(/\r?\n/)[0] || "协作任务").slice(0, 80),
+                          status: "inbox",
+                          priority: "p2",
+                          detail_notes: msg.content,
+                        });
+                      }}
+                      className="p-1 rounded hover:bg-desk-bg text-desk-muted hover:text-desk-ink"
+                      title="转任务"
+                    >
+                      <ListPlus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onCreateMemoryFromMsg({
+                          scope: threadId !== "main" ? "project" : "global",
+                          category: "context",
+                          title: (msg.content.split(/\r?\n/)[0] || "共享记忆").slice(0, 60),
+                          content: msg.content,
+                        })
+                      }
+                      className="p-1 rounded hover:bg-desk-bg text-desk-muted hover:text-desk-ink"
+                      title="存记忆"
+                    >
+                      <Brain className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const updated = await onUpdateMessage(msg.id, {
+                          dispatch_status: "done",
                         });
                         setMessages((prev) =>
-                          prev.map((x) => (x.id === m.id ? updated : x))
+                          prev.map((m) => (m.id === updated.id ? updated : m))
                         );
                       }}
-                      options={DISPATCH_OPTIONS}
-                    />
-                  )}
-                  <span className="font-mono text-[10px] text-slate-400">
-                    {formatDateTimeInTz(m.created_at, settings.timeZone, "short")}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => void copyReviewPrompt(m.id, m.content)}
-                    title="复制评审提示词"
-                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                  >
-                    {copiedId === m.id ? (
-                      <Check className="h-3 w-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    评审词
-                  </button>
-                  {!offline && (
-                    <>
-                      {extractDevinSessionId(m.content) && onMessageDevin && (
-                        <button
-                          onClick={() => {
-                            if (replyDevinMsgId === m.id) {
-                              setReplyDevinMsgId(null);
-                            } else {
-                              setReplyDevinMsgId(m.id);
-                              setDevinReplyText("");
-                            }
-                          }}
-                          title="向该 Devin 会话发送多轮追问"
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950"
-                        >
-                          <MessageSquare className="h-3 w-3" />
-                          追问 Devin
-                        </button>
-                      )}
-                      {hasLlmConfig && m.sender !== "ai-reviewer" && (
-                        <button
-                          disabled={replyingMsgId === m.id}
-                          onClick={() => void handleReplyWithAi(m)}
-                          title="使用在线多模型路由直接回复/评审"
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-amber-700 hover:bg-amber-50 disabled:opacity-50 dark:text-amber-300 dark:hover:bg-amber-950"
-                        >
-                          <Sparkles className="h-3 w-3" />
-                          {replyingMsgId === m.id ? "回复中..." : "AI 回复"}
-                        </button>
-                      )}
-                      {(m.dispatch_status === "pending" ||
-                        m.dispatch_status === "in_progress") && (
-                        <>
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                            {formatWaitLabel(m.created_at)}
-                          </span>
-                          <button
-                            onClick={async () => {
-                              await onUpdateMessage(m.id, { dispatch_status: "done" });
-                              await load();
-                              onNotify("已标记解决");
-                            }}
-                            title="标记解决"
-                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950"
-                          >
-                            <CheckCircle2 className="h-3 w-3" />
-                            标记解决
-                          </button>
-                        </>
-                      )}
-                      <button
-                        onClick={() => void handleTurnIntoTask(m)}
-                        title="转为任务"
-                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-slate-500 hover:bg-sky-50 hover:text-sky-700 dark:hover:bg-sky-950"
-                      >
-                        <ListPlus className="h-3 w-3" />
-                        转任务
-                      </button>
-                      <button
-                        onClick={() => void handleTurnIntoMemory(m)}
-                        title="存入共享记忆"
-                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-slate-500 hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950"
-                      >
-                        <Brain className="h-3 w-3" />
-                        存记忆
-                      </button>
-                      <button
-                        onClick={async () => {
-                          await onDeleteMessage(m.id);
-                          await load();
-                        }}
-                        title="删除消息"
-                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-800 dark:text-slate-200">
-                {renderContentWithMentions(m.content)}
-              </div>
-
-              {replyDevinMsgId === m.id && (() => {
-                const sid = extractDevinSessionId(m.content);
-                if (!sid || !onMessageDevin) return null;
-                return (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-2 dark:border-indigo-900 dark:bg-indigo-950/30">
-                    <input
-                      value={devinReplyText}
-                      onChange={(e) => setDevinReplyText(e.target.value)}
-                      placeholder={`向 Devin 会话 ${sid.slice(0, 8)}... 发送追问或补充指令`}
-                      className="min-w-[200px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
-                    />
+                      className="p-1 rounded hover:bg-desk-bg text-desk-muted hover:text-emerald-600"
+                      title="标记已处理"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
-                      disabled={sendingDevinReply || !devinReplyText.trim()}
                       onClick={async () => {
-                        setSendingDevinReply(true);
-                        setErrorMsg(null);
-                        try {
-                          await onMessageDevin(sid, {
-                            message: devinReplyText.trim(),
-                            thread_id: threadId,
-                          });
-                          setDevinReplyText("");
-                          setReplyDevinMsgId(null);
-                          await load();
-                        } catch (err) {
-                          setErrorMsg(err instanceof Error ? err.message : "发送追问失败");
-                        } finally {
-                          setSendingDevinReply(false);
-                        }
+                        await onDeleteMessage(msg.id);
+                        setMessages((prev) => prev.filter((m) => m.id !== msg.id));
                       }}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                      className="p-1 rounded hover:bg-desk-bg text-desk-muted hover:text-red-500"
+                      title="删除"
                     >
-                      {sendingDevinReply ? "发送中..." : "发送追问"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReplyDevinMsgId(null)}
-                      className="rounded-lg px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      取消
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                );
-              })()}
 
-              {m.verdict && (
-                <div className="mt-3 grid gap-2 rounded-lg border border-amber-200/70 bg-amber-50/40 p-2.5 sm:grid-cols-2 dark:border-amber-900/50 dark:bg-amber-950/20">
-                  <div>
-                    <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                      合理性
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300">
-                      {m.verdict.rationality || "—"}
-                    </p>
+                  {/* Avatar */}
+                  <div className="w-8 h-8 rounded-lg bg-desk-accent/15 text-desk-accent text-xs font-semibold flex items-center justify-center shrink-0">
+                    {initial}
                   </div>
-                  <div>
-                    <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                      可行性
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300">
-                      {m.verdict.feasibility || "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                      价值增量
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300">
-                      {m.verdict.value_delta || "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                      建议分工
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {m.verdict.suggested_owners.length > 0 ? (
-                        m.verdict.suggested_owners.map((owner) => (
-                          <span
-                            key={owner}
-                            className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 shadow-sm dark:bg-slate-900 dark:text-indigo-300"
-                          >
-                            @{resolveActorLabel(owner, settings.actorProfiles)}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-[11px] text-slate-400">—</span>
+
+                  {/* Body */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-desk-ink">
+                        {displayName}
+                      </span>
+                      {sourcePill && (
+                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-desk-bg border border-desk-border text-desk-muted">
+                          {sourcePill}
+                        </span>
                       )}
+                      <span className="text-[11px] text-desk-muted">
+                        {formatDateTimeInTz(msg.created_at, settings.timeZone)}
+                      </span>
                     </div>
+
+                    <div className="mt-0.5 text-sm text-desk-ink/95 whitespace-pre-wrap break-words leading-relaxed">
+                      {msg.content}
+                    </div>
+
+                    {msg.metadata?.attachments && msg.metadata.attachments.length > 0 && (
+                      <AttachmentStrip
+                        attachments={msg.metadata.attachments as CollabAttachment[]}
+                        onPreviewImage={(url) => setLightboxUrl(url)}
+                      />
+                    )}
+
+                    {msg.metadata?.merged_chat?.nodes &&
+                      msg.metadata.merged_chat.nodes.length > 0 && (
+                        <MergedChatCard
+                          title={msg.metadata.merged_chat.title}
+                          nodes={msg.metadata.merged_chat.nodes as Array<Record<string, unknown>>}
+                        />
+                      )}
+
+                    {msg.metadata?.triage && msg.metadata.triage.length > 0 && (
+                      <TriageSuggestionCard
+                        actions={msg.metadata.triage as CollabTriageAction[]}
+                        onConfirm={async (actionId) => {
+                          if (!onConfirmTriage) return;
+                          const updated = await onConfirmTriage(msg.id, actionId);
+                          setMessages((prev) =>
+                            prev.map((m) => (m.id === updated.id ? updated : m))
+                          );
+                        }}
+                        onRevert={async (actionId) => {
+                          if (!onRevertTriage) return;
+                          const updated = await onRevertTriage(msg.id, actionId);
+                          setMessages((prev) =>
+                            prev.map((m) => (m.id === updated.id ? updated : m))
+                          );
+                        }}
+                      />
+                    )}
+
+                    {renderReactionBar(msg)}
                   </div>
                 </div>
-              )}
-            </article>
-          );
-        })}
+              );
+            })
+          )}
+          <div ref={bottomRef} />
+        </div>
 
-        {messages.length === 0 && (
-          <div className="py-12 text-center text-xs text-slate-400">
-            {loading ? "加载中..." : "当前频道还没有消息，先丢一个想法并 @ 某个 AI 试试吧。"}
-          </div>
-        )}
-      </div>
-
-      {/* Composer */}
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-slate-400">快捷 @：</span>
-            {settings.actorProfiles
-              .filter((p) => p.id !== "human")
-              .map((p) => (
+        {/* Single Slack composer with @ autocomplete popup */}
+        <div className="p-3 border-t border-desk-border relative">
+          {mentionQuery !== null && mentionSuggestions.length > 0 && (
+            <div className="absolute left-3 right-3 bottom-full mb-1.5 max-w-sm rounded-xl border border-desk-border bg-desk-surface shadow-xl overflow-hidden z-20">
+              {mentionSuggestions.map((m, idx) => (
                 <button
-                  key={p.id}
+                  key={m.id}
                   type="button"
-                  disabled={offline}
-                  onClick={() => setDraft((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p.id} `)}
-                  className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(m);
+                  }}
+                  className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs ${
+                    idx === mentionIndex ? "bg-desk-accent/10" : "hover:bg-desk-bg"
+                  }`}
                 >
-                  @{p.label}
+                  <div className="min-w-0">
+                    <span className="font-medium text-desk-ink">{m.label}</span>
+                    <span className="ml-1.5 text-desk-muted">@{m.id}</span>
+                    <span className="ml-1.5 text-[10px] text-desk-muted">{m.role}</span>
+                  </div>
+                  <span
+                    className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] ${
+                      m.autoReply
+                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                    }`}
+                  >
+                    {m.autoReply ? "🟢 自动响应" : "⚪ 共享读写"}
+                  </span>
                 </button>
               ))}
-          </div>
-          <RoundedSelect
-            value={stage}
-            onChange={(v) => setStage(v as CollabStage)}
-            options={[
-              { value: "proposal", label: "提出想法" },
-              { value: "review", label: "评审意见" },
-              { value: "action", label: "执行同步" },
-              { value: "note", label: "随手记" },
-            ]}
-          />
-        </div>
+            </div>
+          )}
 
-        <textarea
-          value={draft}
-          disabled={offline}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={3}
-          placeholder="输入内容，使用 @ 提及指定 AI..."
-          className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs outline-none focus:border-sky-500 focus:bg-white disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[11px] text-slate-400">
-            {hasLlmConfig ? (
-              <span>在线评审模型已就绪：{settings.collabLlmModel}</span>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="underline hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                去配置在线评审模型
-              </button>
-            )}
-            {lastReviewUsage && (
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-300">
-                上次评审：{lastReviewUsage.model ?? settings.collabLlmModel}
-                {lastReviewUsage.usage?.total_tokens !== undefined
-                  ? ` · ${lastReviewUsage.usage.total_tokens} tok`
-                  : ""}
-                {lastReviewUsage.usage?.cost !== undefined
-                  ? ` · ${lastReviewUsage.usage.cost}`
-                  : ""}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-end gap-2 rounded-xl border border-desk-border bg-desk-bg/60 px-3 py-2 focus-within:border-desk-accent">
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={draft}
+              onChange={(e) => handleDraftChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={`发消息到 #${currentChannelName}（输入 @ 呼叫 AI，Enter 发送）`}
+              className="flex-1 bg-transparent resize-none outline-none text-sm text-desk-ink placeholder:text-desk-muted"
+            />
             <button
               type="button"
-              disabled={!draft.trim()}
-              onClick={() => void copyReviewPrompt("draft", draft.trim())}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              onClick={handleSend}
+              disabled={!draft.trim() || sending || offline}
+              className="p-2 rounded-lg bg-desk-accent text-white disabled:opacity-40 hover:opacity-90 shrink-0"
+              title="发送"
             >
-              <Copy className="h-3.5 w-3.5" />
-              复制评审提示词
-            </button>
-            <button
-              type="button"
-              disabled={offline || reviewing || !draft.trim()}
-              onClick={() => void handleAiReview()}
-              className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-40 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {reviewing ? "评审中..." : "AI 先审可行性与增量"}
-            </button>
-            {Boolean(settings.devinApiKey.trim()) && onDispatchDevin && (
-              <button
-                type="button"
-                disabled={offline || dispatchingDevin || !draft.trim()}
-                onClick={async () => {
-                  setDispatchingDevin(true);
-                  setErrorMsg(null);
-                  try {
-                    const text = draft.trim();
-                    await onDispatchDevin({
-                      prompt: text,
-                      title: text.split(/\r?\n/)[0]?.slice(0, 60),
-                      thread_id: threadId,
-                    });
-                    setDraft("");
-                    await load();
-                  } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : "派发 Devin 失败");
-                  } finally {
-                    setDispatchingDevin(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
-              >
-                {dispatchingDevin ? "派发中..." : "派给 Devin"}
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={offline || sending || !draft.trim()}
-              onClick={() => void handleSend()}
-              className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-sky-500 dark:text-slate-950"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {sending ? "发送中..." : "发送消息"}
+              <Send className="w-4 h-4" />
             </button>
           </div>
         </div>
       </div>
+
+      {/* Image lightbox */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 text-white hover:bg-white/20"
+            onClick={() => setLightboxUrl(null)}
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="预览"
+            className="max-w-full max-h-[88vh] rounded-lg shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }

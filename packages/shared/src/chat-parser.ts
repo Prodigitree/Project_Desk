@@ -11,6 +11,7 @@ export interface ParsedChatThread {
   max_depth: number;
   flat_transcript: string;
   summary_title: string;
+  nodes: ChatMessageNode[];
 }
 
 export interface ParseMergedChatInput {
@@ -200,8 +201,10 @@ export function parseMergedChat(input: ParseMergedChatInput): ParsedChatThread {
   const participants = new Set<string>();
   const lines: string[] = [];
   const stats = { count: 0, maxDepth: 0 };
+  const collectedNodes: ChatMessageNode[] = [];
 
   if (Array.isArray(input.messages) && input.messages.length > 0) {
+    collectedNodes.push(...input.messages);
     walkNodes(input.messages, 1, participants, lines, stats);
   } else if (input.raw_text && input.raw_text.trim().length > 0) {
     const raw = input.raw_text;
@@ -211,6 +214,7 @@ export function parseMergedChat(input: ParseMergedChatInput): ParsedChatThread {
     if (looksLikeWeChatXml) {
       const xmlNodes = parseWeChatRecordXml(raw);
       if (xmlNodes.length > 0) {
+        collectedNodes.push(...xmlNodes);
         walkNodes(xmlNodes, 1, participants, lines, stats);
       }
     }
@@ -228,6 +232,15 @@ export function parseMergedChat(input: ParseMergedChatInput): ParsedChatThread {
         const speakerMatch = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(trimmed);
         if (speakerMatch) {
           participants.add(speakerMatch[1].trim());
+          collectedNodes.push({
+            sender: speakerMatch[1].trim(),
+            content: speakerMatch[2].trim(),
+          });
+        } else {
+          collectedNodes.push({
+            sender: "消息",
+            content: trimmed,
+          });
         }
         lines.push(trimmed);
       }
@@ -246,5 +259,6 @@ export function parseMergedChat(input: ParseMergedChatInput): ParsedChatThread {
     max_depth: stats.maxDepth,
     flat_transcript: lines.join("\n"),
     summary_title: input.title?.trim() || defaultTitle,
+    nodes: collectedNodes,
   };
 }

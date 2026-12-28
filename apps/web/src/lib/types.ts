@@ -98,6 +98,25 @@ export interface LlmUsageInfo {
   cost?: number;
 }
 
+export type AiRuntime = "local" | "cloud";
+export type AiTransport = "mcp_stdio" | "mcp_remote" | "openai_api" | "bot_webhook";
+
+export interface AiMemberProfile {
+  id: string;
+  label: string;
+  role: string;
+  aliases: string[];
+  enabled: boolean;
+  runtime: AiRuntime;
+  transport: AiTransport;
+  autoReply: boolean;
+  modelId?: string;
+  endpoint?: string;
+  apiKey?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+}
+
 export interface ActorProfile {
   id: string;
   label: string;
@@ -106,7 +125,7 @@ export interface ActorProfile {
 
 export function resolveActorLabel(
   rawActor: string | null | undefined,
-  profiles: readonly ActorProfile[]
+  profiles: readonly (ActorProfile | AiMemberProfile)[]
 ): string {
   if (!rawActor) return "";
   const lower = rawActor.trim().toLowerCase();
@@ -127,14 +146,19 @@ export interface AppSettings {
   timeZone: string; // 默认 Asia/Shanghai
   showHolidays: boolean;
   defaultLeaveNote: string;
-  // AI 协作身份（含别名映射，仅存本地浏览器）
+  // 统一 AI 成员名册（v0.19.0 单一事实源）
+  aiMembers: AiMemberProfile[];
+  triageModelMemberId: string;
+  imIngestMode: "chat_only" | "triage_confirm" | "triage_auto";
+  imAutoDispatchMentions: boolean;
+  // AI 协作身份（向后兼容旧版配置）
   aiActors: string[];
   actorProfiles: ActorProfile[];
-  // 讨论室在线评审模型（可选，仅存本机浏览器或私有 D1）
+  // 讨论室在线评审模型（OpenAI 兼容共享路由池）
   collabLlmEndpoint: string;
   collabLlmApiKey: string;
   collabLlmModel: string;
-  // Devin 云端执行（同步到私有 D1）
+  // Devin 云端执行（向后兼容旧版字段）
   devinApiKey: string;
   devinOrgId: string;
   devinMaxAcuLimit: string;

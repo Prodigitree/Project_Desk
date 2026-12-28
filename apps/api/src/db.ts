@@ -1,4 +1,4 @@
-import type { CollabMessage, CollabVerdict, LogEntityType, Memory, Subtask, Task } from "@project-desk/shared";
+import type { CollabMessage, CollabMetadata, CollabVerdict, LogEntityType, Memory, Subtask, Task } from "@project-desk/shared";
 
 export interface Env {
   DB: D1Database;
@@ -19,10 +19,27 @@ export interface Env {
   WECHAT_DEFAULT_GROUP?: string;
 }
 
+export async function resolveUnassignedGroupId(db: D1Database): Promise<string> {
+  const existing = (await db
+    .prepare(`SELECT id FROM project_groups WHERE id = 'inbox-unassigned' LIMIT 1`)
+    .first()) as { id?: string } | null;
+  if (existing?.id) return String(existing.id);
+
+  const now = nowIso();
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO project_groups (id, name, description, color, sort_order, archived, created_at, updated_at)
+       VALUES ('inbox-unassigned', '未分类收件箱', '未归属具体部门的临时收件', '#94a3b8', 9999, 0, ?, ?)`
+    )
+    .bind(now, now)
+    .run();
+  return "inbox-unassigned";
+}
+
 export async function resolveDefaultGroupId(
   db: D1Database,
   preferred?: string | null
-): Promise<string | null> {
+): Promise<string> {
   if (preferred && preferred.trim().length > 0) {
     const clean = preferred.trim();
     const byIdOrName = (await db
@@ -31,10 +48,7 @@ export async function resolveDefaultGroupId(
       .first()) as { id?: string } | null;
     if (byIdOrName?.id) return String(byIdOrName.id);
   }
-  const fallback = (await db
-    .prepare(`SELECT id FROM project_groups WHERE archived = 0 ORDER BY sort_order ASC, created_at ASC LIMIT 1`)
-    .first()) as { id?: string } | null;
-  return fallback?.id ? String(fallback.id) : null;
+  return resolveUnassignedGroupId(db);
 }
 
 export async function tryClaimWebhookEvent(
@@ -226,6 +240,17 @@ export function mapCollabRow(row: Record<string, unknown>): CollabMessage {
       verdict = null;
     }
   }
+  let metadata: CollabMetadata | null = null;
+  if (typeof row.metadata_json === "string" && row.metadata_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.metadata_json);
+      if (parsed && typeof parsed === "object") {
+        metadata = parsed as CollabMetadata;
+      }
+    } catch {
+      metadata = null;
+    }
+  }
   return {
     id: String(row.id),
     thread_id: String(row.thread_id ?? "main"),
@@ -235,6 +260,9 @@ export function mapCollabRow(row: Record<string, unknown>): CollabMessage {
     mentions,
     stage: (row.stage ?? "proposal") as CollabMessage["stage"],
     dispatch_status: (row.dispatch_status ?? "none") as CollabMessage["dispatch_status"],
+    dispatch_error: row.dispatch_error ? String(row.dispatch_error) : null,
+    reply_to_id: row.reply_to_id ? String(row.reply_to_id) : null,
+    metadata,
     content: String(row.content ?? ""),
     verdict,
     linked_task_id: row.linked_task_id ? String(row.linked_task_id) : null,

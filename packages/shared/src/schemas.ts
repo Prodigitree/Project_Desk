@@ -436,9 +436,79 @@ export const CollabDispatchStatusSchema = z.enum([
   "pending",
   "in_progress",
   "review",
+  "failed",
   "done",
 ]);
 export type CollabDispatchStatus = z.infer<typeof CollabDispatchStatusSchema>;
+
+export const CollabAttachmentKindSchema = z.enum(["image", "video", "audio", "file"]);
+export type CollabAttachmentKind = z.infer<typeof CollabAttachmentKindSchema>;
+
+export const CollabAttachmentSchema = z.object({
+  id: z.string(),
+  kind: CollabAttachmentKindSchema,
+  name: z.string().optional(),
+  mime: z.string().optional(),
+  url: z.string().optional(),
+  key: z.string().optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  caption: z.string().optional(),
+});
+export type CollabAttachment = z.infer<typeof CollabAttachmentSchema>;
+
+export const CollabTriageActionTypeSchema = z.enum([
+  "create_task",
+  "dispatch_ai",
+  "save_memory",
+  "chat_only",
+]);
+export type CollabTriageActionType = z.infer<typeof CollabTriageActionTypeSchema>;
+
+export const CollabTriageActionStatusSchema = z.enum([
+  "pending",
+  "confirmed",
+  "dismissed",
+  "reverted",
+]);
+export type CollabTriageActionStatus = z.infer<typeof CollabTriageActionStatusSchema>;
+
+export const CollabTriageActionSchema = z.object({
+  id: z.string().optional(),
+  action: CollabTriageActionTypeSchema,
+  title: z.string().optional(),
+  project_id: z.string().nullable().optional(),
+  group_id: z.string().nullable().optional(),
+  priority: TaskPrioritySchema.optional(),
+  due_at: z.string().nullable().optional(),
+  target_ai: z.string().optional(),
+  summary: z.string().optional(),
+  reason: z.string().optional(),
+  status: CollabTriageActionStatusSchema.optional().default("pending"),
+  created_entity_id: z.string().nullable().optional(),
+});
+export type CollabTriageAction = z.infer<typeof CollabTriageActionSchema>;
+
+export const CollabDispatchDetailSchema = z.object({
+  status: z.string(),
+  error: z.string().optional(),
+  updated_at: z.string().optional(),
+});
+export type CollabDispatchDetail = z.infer<typeof CollabDispatchDetailSchema>;
+
+export const CollabMergedChatSchema = z.object({
+  title: z.string().optional(),
+  nodes: z.array(z.record(z.unknown())).default([]),
+});
+export type CollabMergedChat = z.infer<typeof CollabMergedChatSchema>;
+
+export const CollabMetadataSchema = z.object({
+  attachments: z.array(CollabAttachmentSchema).optional(),
+  merged_chat: CollabMergedChatSchema.optional(),
+  triage: z.array(CollabTriageActionSchema).optional(),
+  dispatch: z.record(CollabDispatchDetailSchema).optional(),
+});
+export type CollabMetadata = z.infer<typeof CollabMetadataSchema>;
 
 export const CollabVerdictSchema = z.object({
   rationality: z.string().default(""),
@@ -458,6 +528,9 @@ export const CollabMessageSchema = z.object({
   mentions: z.array(z.string()).default([]),
   stage: CollabStageSchema.default("proposal"),
   dispatch_status: CollabDispatchStatusSchema.default("none"),
+  dispatch_error: z.string().nullable().default(null),
+  reply_to_id: z.string().nullable().default(null),
+  metadata: CollabMetadataSchema.nullable().default(null),
   content: z.string(),
   verdict: CollabVerdictSchema.nullable().default(null),
   linked_task_id: z.string().nullable().default(null),
@@ -473,14 +546,21 @@ export const CreateCollabMessageInputSchema = z.object({
   content: z.string().min(1).max(16000),
   stage: CollabStageSchema.optional().default("proposal"),
   dispatch_status: CollabDispatchStatusSchema.optional(),
+  dispatch_error: z.string().max(1000).nullable().optional(),
+  reply_to_id: z.string().min(1).nullable().optional(),
+  metadata: CollabMetadataSchema.nullable().optional(),
   mentions: z.array(z.string().min(1).max(64)).max(20).optional(),
   verdict: CollabVerdictSchema.nullable().optional(),
   linked_task_id: z.string().min(1).nullable().optional(),
+  skip_dispatch: z.boolean().optional(),
   ...LogMetaFields,
 });
 
 export const UpdateCollabMessageInputSchema = z.object({
   dispatch_status: CollabDispatchStatusSchema.optional(),
+  dispatch_error: z.string().max(1000).nullable().optional(),
+  reply_to_id: z.string().min(1).nullable().optional(),
+  metadata: CollabMetadataSchema.nullable().optional(),
   linked_task_id: z.string().min(1).nullable().optional(),
   stage: CollabStageSchema.optional(),
   ...LogMetaFields,

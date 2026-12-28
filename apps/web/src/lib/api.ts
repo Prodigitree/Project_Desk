@@ -378,6 +378,30 @@ export function createApiClient(settings: AppSettings) {
         method: "DELETE",
       }),
 
+    retryCollabMessage: (id: string) =>
+      reqJson<{ ok: boolean; message: CollabMessage }>(
+        `/api/v1/collab/${encodeURIComponent(id)}/retry`,
+        { method: "POST" }
+      ),
+
+    triageCollabMessage: (id: string) =>
+      reqJson<{ ok: boolean; message: CollabMessage; actions: unknown[] }>(
+        `/api/v1/collab/${encodeURIComponent(id)}/triage`,
+        { method: "POST" }
+      ),
+
+    confirmCollabTriage: (id: string, actionId: string) =>
+      reqJson<{ ok: boolean; message: CollabMessage }>(
+        `/api/v1/collab/${encodeURIComponent(id)}/triage/confirm`,
+        { method: "POST", body: { action_id: actionId, actor: "human" } }
+      ),
+
+    revertCollabTriage: (id: string, actionId: string) =>
+      reqJson<{ ok: boolean; message: CollabMessage }>(
+        `/api/v1/collab/${encodeURIComponent(id)}/triage/revert`,
+        { method: "POST", body: { action_id: actionId } }
+      ),
+
     heartbeat: () =>
       reqJson("/api/v1/devices/heartbeat", {
         method: "POST",
@@ -446,6 +470,12 @@ export function createApiClient(settings: AppSettings) {
       reqJson<{ settings: Partial<AppSettings> | null; updated_at: string | null }>(
         "/api/v1/settings"
       ),
+
+    testFeishuConnection: (input: { app_id?: string; app_secret?: string }) =>
+      reqJson<{ ok: boolean; error?: string }>("/api/v1/feishu/test", {
+        method: "POST",
+        body: input,
+      }),
 
     saveCloudSettings: (settingsPayload: Partial<AppSettings>) =>
       reqJson<{ ok: boolean; settings: Partial<AppSettings>; updated_at: string }>(

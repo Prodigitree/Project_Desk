@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
+  type CollabMessage,
+  type CollabMetadata,
+  type CollabTriageAction,
   type CollabVerdict,
   CreateCollabMessageInputSchema,
   UpdateCollabMessageInputSchema,
@@ -10,6 +13,7 @@ import {
   mapCollabRow,
   newId,
   nowIso,
+  resolveUnassignedGroupId,
   writeDualLog,
 } from "../db.ts";
 
@@ -90,8 +94,8 @@ collabRouter.post("/", async (c) => {
 
   await c.env.DB.prepare(
     `INSERT INTO collab_messages (
-       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, dispatch_error, reply_to_id, metadata_json, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -102,6 +106,9 @@ collabRouter.post("/", async (c) => {
       JSON.stringify(mentions),
       input.stage,
       dispatchStatus,
+      input.dispatch_error ?? null,
+      input.reply_to_id ?? null,
+      input.metadata ? JSON.stringify(input.metadata) : null,
       input.content,
       input.verdict ? JSON.stringify(input.verdict) : null,
       input.linked_task_id ?? null,
@@ -109,10 +116,10 @@ collabRouter.post("/", async (c) => {
     )
     .run();
 
-  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+  let row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
     .bind(id)
     .first();
-  const message = mapCollabRow(row as Record<string, unknown>);
+  let message = mapCollabRow(row as Record<string, unknown>);
 
   await writeDualLog(c.env.DB, {
     entityType: "collab",
@@ -124,6 +131,17 @@ collabRouter.post("/", async (c) => {
     after: message,
     context: input.context ?? null,
   });
+
+  if (
+    mentions.length > 0 &&
+    input.source !== "api" &&
+    input.skip_dispatch !== true
+  ) {
+    const dispatchRes = await dispatchMentionsForMessage(c.env.DB, message);
+    if (dispatchRes.updatedMessage) {
+      message = dispatchRes.updatedMessage;
+    }
+  }
 
   return c.json({ message }, 201);
 });
@@ -881,4 +899,707 @@ collabRouter.post("/devin/session/:sessionId/message", async (c) => {
   });
 
   return c.json({ ok: true, session_id: sessionId });
+});
+
+// =========================================================================
+// v0.19.0 Unified Cloud AI Auto-Dispatch, Retry, and Inbox Triage Endpoints
+// =========================================================================
+
+export interface StoredAiMember {
+  id: string;
+  label: string;
+  role?: string;
+  aliases?: string[];
+  enabled?: boolean;
+  runtime?: "local" | "cloud";
+  transport?: "mcp_stdio" | "mcp_remote" | "openai_api" | "bot_webhook";
+  autoReply?: boolean;
+  modelId?: string;
+  endpoint?: string;
+  apiKey?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+}
+
+export interface StoredAppSettings {
+  aiMembers: StoredAiMember[];
+  triageModelMemberId: string;
+  imIngestMode: "chat_only" | "triage_confirm" | "triage_auto";
+  imAutoDispatchMentions: boolean;
+  collabLlmEndpoint: string;
+  collabLlmApiKey: string;
+  collabLlmModel: string;
+}
+
+export async function loadAppSettingsFromDb(
+  db: Env["DB"]
+): Promise<StoredAppSettings> {
+  const defaults: StoredAppSettings = {
+    aiMembers: [],
+    triageModelMemberId: "",
+    imIngestMode: "triage_confirm",
+    imAutoDispatchMentions: true,
+    collabLlmEndpoint: "",
+    collabLlmApiKey: "",
+    collabLlmModel: "",
+  };
+  try {
+    const row = (await db
+      .prepare(`SELECT value_json FROM user_settings WHERE key = 'default'`)
+      .first()) as { value_json?: string } | null;
+    if (!row?.value_json) return defaults;
+    const parsed = JSON.parse(String(row.value_json)) as Record<string, unknown>;
+    return {
+      aiMembers: Array.isArray(parsed.aiMembers)
+        ? (parsed.aiMembers as StoredAiMember[])
+        : [],
+      triageModelMemberId:
+        typeof parsed.triageModelMemberId === "string"
+          ? parsed.triageModelMemberId.trim()
+          : "",
+      imIngestMode:
+        parsed.imIngestMode === "chat_only" ||
+        parsed.imIngestMode === "triage_confirm" ||
+        parsed.imIngestMode === "triage_auto"
+          ? parsed.imIngestMode
+          : "triage_confirm",
+      imAutoDispatchMentions:
+        typeof parsed.imAutoDispatchMentions === "boolean"
+          ? parsed.imAutoDispatchMentions
+          : true,
+      collabLlmEndpoint:
+        typeof parsed.collabLlmEndpoint === "string"
+          ? parsed.collabLlmEndpoint.trim()
+          : "",
+      collabLlmApiKey:
+        typeof parsed.collabLlmApiKey === "string"
+          ? parsed.collabLlmApiKey.trim()
+          : "",
+      collabLlmModel:
+        typeof parsed.collabLlmModel === "string"
+          ? parsed.collabLlmModel.trim()
+          : "",
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function matchMentionToMember(
+  mention: string,
+  members: StoredAiMember[]
+): StoredAiMember | null {
+  const lower = mention.trim().replace(/^@+/, "").toLowerCase();
+  if (!lower) return null;
+  for (const m of members) {
+    if (m.enabled === false) continue;
+    if (m.id?.toLowerCase() === lower) return m;
+    if (Array.isArray(m.aliases) && m.aliases.some((a) => a.toLowerCase() === lower)) {
+      return m;
+    }
+  }
+  return null;
+}
+
+export async function dispatchMentionsForMessage(
+  db: Env["DB"],
+  message: CollabMessage
+): Promise<{
+  dispatched: number;
+  updatedMessage: CollabMessage | null;
+  results: Array<{ member_id: string; status: string; error?: string }>;
+}> {
+  const settings = await loadAppSettingsFromDb(db);
+  const results: Array<{ member_id: string; status: string; error?: string }> = [];
+  if (!message.mentions || message.mentions.length === 0) {
+    return { dispatched: 0, updatedMessage: null, results };
+  }
+
+  const matched = new Map<string, StoredAiMember>();
+  for (const mention of message.mentions) {
+    const member = matchMentionToMember(mention, settings.aiMembers);
+    if (member) matched.set(member.id.toLowerCase(), member);
+  }
+  if (matched.size === 0) {
+    return { dispatched: 0, updatedMessage: null, results };
+  }
+
+  const meta: CollabMetadata = {
+    ...(message.metadata ?? {}),
+    dispatch: { ...(message.metadata?.dispatch ?? {}) },
+  };
+  let nextStatus: CollabMessage["dispatch_status"] = message.dispatch_status;
+  let lastError: string | null = null;
+  let anyActive = false;
+  let anyFailed = false;
+  let anyReplied = false;
+
+  for (const member of matched.values()) {
+    const now = nowIso();
+    if (member.transport === "bot_webhook") {
+      const webhookUrl = (member.webhookUrl ?? "").trim();
+      if (!webhookUrl) {
+        meta.dispatch![member.id] = {
+          status: "failed",
+          error: "尚未配置 Bot Webhook URL",
+          updated_at: now,
+        };
+        lastError = `${member.label}：尚未配置 Bot Webhook URL`;
+        anyFailed = true;
+        results.push({ member_id: member.id, status: "failed", error: lastError });
+        continue;
+      }
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const secret = (member.webhookSecret ?? "").trim();
+      if (secret) {
+        headers.Authorization = `Bearer ${secret}`;
+        headers["X-Webhook-Secret"] = secret;
+      }
+
+      try {
+        const res = await fetch(webhookUrl, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            event: "collab.mention",
+            message_id: message.id,
+            thread_id: message.thread_id,
+            sender: message.sender,
+            mentions: message.mentions,
+            content: message.content,
+            created_at: message.created_at,
+          }),
+        });
+        if (res.ok) {
+          meta.dispatch![member.id] = { status: "in_progress", updated_at: now };
+          anyActive = true;
+          results.push({ member_id: member.id, status: "in_progress" });
+        } else {
+          const text = await res.text().catch(() => "");
+          const errMsg = `HTTP ${res.status}${text ? `: ${text.slice(0, 140)}` : ""}`;
+          meta.dispatch![member.id] = {
+            status: "failed",
+            error: errMsg,
+            updated_at: now,
+          };
+          lastError = `${member.label}：${errMsg}`;
+          anyFailed = true;
+          results.push({ member_id: member.id, status: "failed", error: errMsg });
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        meta.dispatch![member.id] = {
+          status: "failed",
+          error: errMsg,
+          updated_at: now,
+        };
+        lastError = `${member.label}：${errMsg}`;
+        anyFailed = true;
+        results.push({ member_id: member.id, status: "failed", error: errMsg });
+      }
+    } else if (member.transport === "openai_api") {
+      const endpoint = (member.endpoint ?? "").trim() || settings.collabLlmEndpoint;
+      const apiKey = (member.apiKey ?? "").trim() || settings.collabLlmApiKey;
+      const model = (member.modelId ?? "").trim() || settings.collabLlmModel;
+      if (!endpoint || !apiKey || !model) {
+        const errMsg = "尚未配置模型 API Base URL / Key / Model";
+        meta.dispatch![member.id] = {
+          status: "failed",
+          error: errMsg,
+          updated_at: now,
+        };
+        lastError = `${member.label}：${errMsg}`;
+        anyFailed = true;
+        results.push({ member_id: member.id, status: "failed", error: errMsg });
+        continue;
+      }
+
+      try {
+        const res = await fetch(resolveChatCompletionsUrl(endpoint), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              {
+                role: "system",
+                content: `你是 ${member.label}（${member.role || "云端 AI 协作助手"}），正在参与 Project Desk 协作讨论频道 #${message.thread_id}。请用简明、直接、可执行的中文回复。`,
+              },
+              {
+                role: "user",
+                content: message.content,
+              },
+            ],
+            temperature: 0.3,
+          }),
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          const errMsg = `HTTP ${res.status}: ${text.slice(0, 140)}`;
+          meta.dispatch![member.id] = {
+            status: "failed",
+            error: errMsg,
+            updated_at: now,
+          };
+          lastError = `${member.label}：${errMsg}`;
+          anyFailed = true;
+          results.push({ member_id: member.id, status: "failed", error: errMsg });
+          continue;
+        }
+        const data = JSON.parse(text) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const replyText = data.choices?.[0]?.message?.content?.trim();
+        if (!replyText) {
+          const errMsg = "模型返回了空内容";
+          meta.dispatch![member.id] = {
+            status: "failed",
+            error: errMsg,
+            updated_at: now,
+          };
+          lastError = `${member.label}：${errMsg}`;
+          anyFailed = true;
+          results.push({ member_id: member.id, status: "failed", error: errMsg });
+          continue;
+        }
+        const replyId = newId();
+        const replyNow = nowIso();
+        await db
+          .prepare(
+            `INSERT INTO collab_messages (
+               id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, dispatch_error, reply_to_id, metadata_json, content, verdict_json, linked_task_id, created_at
+             ) VALUES (?, ?, ?, 'api', ?, '[]', 'review', 'none', NULL, ?, NULL, ?, NULL, NULL, ?)`
+          )
+          .bind(
+            replyId,
+            message.thread_id,
+            member.id,
+            member.label || model,
+            message.id,
+            replyText.slice(0, 16000),
+            replyNow
+          )
+          .run();
+        meta.dispatch![member.id] = { status: "review", updated_at: replyNow };
+        anyReplied = true;
+        results.push({ member_id: member.id, status: "review" });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        meta.dispatch![member.id] = {
+          status: "failed",
+          error: errMsg,
+          updated_at: now,
+        };
+        lastError = `${member.label}：${errMsg}`;
+        anyFailed = true;
+        results.push({ member_id: member.id, status: "failed", error: errMsg });
+      }
+    } else {
+      meta.dispatch![member.id] = { status: "pending", updated_at: now };
+      results.push({ member_id: member.id, status: "pending" });
+    }
+  }
+
+  if (anyFailed && !anyActive && !anyReplied) {
+    nextStatus = "failed";
+  } else if (anyReplied && !anyActive) {
+    nextStatus = "review";
+  } else if (anyActive) {
+    nextStatus = "in_progress";
+  } else {
+    nextStatus = "pending";
+  }
+
+  await db
+    .prepare(
+      `UPDATE collab_messages
+       SET dispatch_status = ?, dispatch_error = ?, metadata_json = ?
+       WHERE id = ?`
+    )
+    .bind(nextStatus, lastError, JSON.stringify(meta), message.id)
+    .run();
+
+  const updatedRow = await db
+    .prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(message.id)
+    .first();
+  const updatedMessage = updatedRow
+    ? mapCollabRow(updatedRow as Record<string, unknown>)
+    : null;
+
+  return { dispatched: results.length, updatedMessage, results };
+}
+
+collabRouter.post("/:id/retry", async (c) => {
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  if (!row) {
+    return c.json({ error: "Message not found" }, 404);
+  }
+  const message = mapCollabRow(row as Record<string, unknown>);
+  const dispatchRes = await dispatchMentionsForMessage(c.env.DB, message);
+  return c.json({
+    ok: true,
+    message: dispatchRes.updatedMessage ?? message,
+    results: dispatchRes.results,
+  });
+});
+
+function resolveTriageLlm(settings: StoredAppSettings): {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+} | null {
+  const targetId = settings.triageModelMemberId.trim().toLowerCase();
+  if (targetId) {
+    const member = settings.aiMembers.find(
+      (m) => m.id?.toLowerCase() === targetId && m.transport === "openai_api"
+    );
+    if (member) {
+      const endpoint = (member.endpoint ?? "").trim() || settings.collabLlmEndpoint;
+      const apiKey = (member.apiKey ?? "").trim() || settings.collabLlmApiKey;
+      const model = (member.modelId ?? "").trim() || settings.collabLlmModel;
+      if (endpoint && apiKey && model) return { endpoint, apiKey, model };
+    }
+    if (settings.collabLlmEndpoint && settings.collabLlmApiKey) {
+      return {
+        endpoint: settings.collabLlmEndpoint,
+        apiKey: settings.collabLlmApiKey,
+        model: settings.triageModelMemberId.trim(),
+      };
+    }
+  }
+  if (
+    settings.collabLlmEndpoint &&
+    settings.collabLlmApiKey &&
+    settings.collabLlmModel
+  ) {
+    return {
+      endpoint: settings.collabLlmEndpoint,
+      apiKey: settings.collabLlmApiKey,
+      model: settings.collabLlmModel,
+    };
+  }
+  return null;
+}
+
+export async function runTriageForMessage(
+  db: Env["DB"],
+  message: CollabMessage,
+  autoConfirm = false
+): Promise<{ actions: CollabTriageAction[]; updatedMessage: CollabMessage | null; error?: string }> {
+  const settings = await loadAppSettingsFromDb(db);
+  const llm = resolveTriageLlm(settings);
+  if (!llm) {
+    return { actions: [], updatedMessage: null, error: "尚未配置默认在线评审模型" };
+  }
+
+  const [{ results: groupRows }, { results: projectRows }] = await Promise.all([
+    db.prepare(`SELECT id, name FROM project_groups WHERE archived = 0`).all(),
+    db.prepare(`SELECT id, group_id, name FROM projects`).all(),
+  ]);
+
+  const groupsText = (groupRows ?? [])
+    .map((g: any) => `- ${g.id}: ${g.name}`)
+    .join("\n");
+  const projectsText = (projectRows ?? [])
+    .map((p: any) => `- ${p.id} (group=${p.group_id}): ${p.name}`)
+    .join("\n");
+  const membersText = settings.aiMembers
+    .filter((m) => m.enabled !== false)
+    .map((m) => `- ${m.id}: ${m.label} (${m.role || "AI"})`)
+    .join("\n");
+
+  const systemPrompt = `你是 Project Desk 的在线分诊评审模型。请判断消息是否需要拆解为结构化动作，只输出严格 JSON：
+{"actions":[{"action":"create_task|dispatch_ai|save_memory|chat_only","title":"简短标题","project_id":null,"group_id":null,"priority":"p2","due_at":null,"target_ai":"","summary":"摘要或记忆内容","reason":"一句话判断理由"}]}
+注意：如果无法确定归属部门，group_id 必须为 null（不要默认塞进某个部门）。
+可用部门：
+${groupsText || "无"}
+可用项目：
+${projectsText || "无"}
+可用 AI 成员：
+${membersText || "无"}`;
+
+  let actions: CollabTriageAction[] = [];
+  try {
+    const res = await fetch(resolveChatCompletionsUrl(llm.endpoint), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${llm.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: llm.model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: message.content },
+        ],
+        temperature: 0.1,
+      }),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return { actions: [], updatedMessage: null, error: `HTTP ${res.status}: ${text.slice(0, 160)}` };
+    }
+    const data = JSON.parse(text) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw) as {
+      actions?: CollabTriageAction[];
+    };
+    if (Array.isArray(parsed.actions)) {
+      actions = parsed.actions.slice(0, 5).map((a) => ({
+        ...a,
+        id: newId(),
+        status: "pending" as const,
+      }));
+    }
+  } catch (err) {
+    return {
+      actions: [],
+      updatedMessage: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  const nextMeta: CollabMetadata = {
+    ...(message.metadata ?? {}),
+    triage: actions,
+  };
+  await db
+    .prepare(`UPDATE collab_messages SET metadata_json = ? WHERE id = ?`)
+    .bind(JSON.stringify(nextMeta), message.id)
+    .run();
+
+  if (autoConfirm) {
+    for (const action of actions) {
+      if (action.id && action.action !== "chat_only") {
+        await executeTriageAction(db, message.id, action.id, "triage-auto");
+      }
+    }
+  }
+
+  const updatedRow = await db
+    .prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(message.id)
+    .first();
+  return {
+    actions,
+    updatedMessage: updatedRow
+      ? mapCollabRow(updatedRow as Record<string, unknown>)
+      : null,
+  };
+}
+
+async function executeTriageAction(
+  db: Env["DB"],
+  messageId: string,
+  actionId: string,
+  actor: string
+): Promise<{ message: CollabMessage | null; error?: string }> {
+  const row = await db
+    .prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(messageId)
+    .first();
+  if (!row) return { message: null, error: "Message not found" };
+  const msg = mapCollabRow(row as Record<string, unknown>);
+  const meta: CollabMetadata = { ...(msg.metadata ?? {}) };
+  const list = [...(meta.triage ?? [])];
+  const idx = list.findIndex((a) => a.id === actionId);
+  if (idx === -1) return { message: null, error: "Triage action not found" };
+
+  const target = { ...list[idx] };
+  const now = nowIso();
+  if (target.action === "create_task") {
+    const groupId = target.group_id
+      ? target.group_id
+      : await resolveUnassignedGroupId(db);
+    const taskId = newId();
+    const title = (target.title || msg.content.slice(0, 60)).slice(0, 160);
+    await db
+      .prepare(
+        `INSERT INTO tasks (
+           id, group_id, project_id, title, status, priority, owner_ai,
+           next_action, blocker, detail_notes, due_at, remind_at, recurrence_rule,
+           subtasks_json, sort_order, completed_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, 'inbox', ?, NULL, ?, '', ?, ?, NULL, NULL, '[]', 0, NULL, ?, ?)`
+      )
+      .bind(
+        taskId,
+        groupId,
+        target.project_id ?? null,
+        title,
+        target.priority ?? "p2",
+        target.summary ?? "",
+        msg.content,
+        target.due_at ?? null,
+        now,
+        now
+      )
+      .run();
+    target.status = "confirmed";
+    target.created_entity_id = taskId;
+  } else if (target.action === "save_memory") {
+    const memId = newId();
+    await db
+      .prepare(
+        `INSERT INTO memories (
+           id, scope, group_id, project_id, category, title, content, tags_json, source_actor, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, 'context', ?, ?, '[]', ?, ?, ?)`
+      )
+      .bind(
+        memId,
+        target.project_id ? "project" : target.group_id ? "group" : "global",
+        target.group_id ?? null,
+        target.project_id ?? null,
+        (target.title || msg.content.slice(0, 48)).slice(0, 160),
+        (target.summary || msg.content).slice(0, 8000),
+        actor,
+        now,
+        now
+      )
+      .run();
+    target.status = "confirmed";
+    target.created_entity_id = memId;
+  } else if (target.action === "dispatch_ai" && target.target_ai) {
+    const dispatchMsgId = newId();
+    const content = `@${target.target_ai} ${target.summary || msg.content}`;
+    await db
+      .prepare(
+        `INSERT INTO collab_messages (
+           id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, dispatch_error, reply_to_id, metadata_json, content, verdict_json, linked_task_id, created_at
+         ) VALUES (?, ?, ?, 'web', 'Triage Router', ?, 'action', 'pending', NULL, ?, NULL, ?, NULL, NULL, ?)`
+      )
+      .bind(
+        dispatchMsgId,
+        msg.thread_id,
+        actor,
+        JSON.stringify([target.target_ai.toLowerCase()]),
+        msg.id,
+        content.slice(0, 8000),
+        now
+      )
+      .run();
+    const createdRow = await db
+      .prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+      .bind(dispatchMsgId)
+      .first();
+    if (createdRow) {
+      await dispatchMentionsForMessage(
+        db,
+        mapCollabRow(createdRow as Record<string, unknown>)
+      );
+    }
+    target.status = "confirmed";
+    target.created_entity_id = dispatchMsgId;
+  } else {
+    target.status = "confirmed";
+  }
+
+  list[idx] = target;
+  meta.triage = list;
+  await db
+    .prepare(`UPDATE collab_messages SET metadata_json = ? WHERE id = ?`)
+    .bind(JSON.stringify(meta), messageId)
+    .run();
+
+  const updatedRow = await db
+    .prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(messageId)
+    .first();
+  return {
+    message: updatedRow
+      ? mapCollabRow(updatedRow as Record<string, unknown>)
+      : null,
+  };
+}
+
+collabRouter.post("/:id/triage", async (c) => {
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  if (!row) return c.json({ error: "Message not found" }, 404);
+  const message = mapCollabRow(row as Record<string, unknown>);
+  const result = await runTriageForMessage(c.env.DB, message, false);
+  if (result.error) {
+    return c.json({ error: result.error }, 400);
+  }
+  return c.json({
+    ok: true,
+    actions: result.actions,
+    message: result.updatedMessage ?? message,
+  });
+});
+
+collabRouter.post("/:id/triage/confirm", async (c) => {
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as {
+    action_id?: string;
+    actor?: string;
+  };
+  if (!body.action_id) {
+    return c.json({ error: "action_id is required" }, 400);
+  }
+  const result = await executeTriageAction(
+    c.env.DB,
+    id,
+    body.action_id,
+    body.actor ?? "human"
+  );
+  if (result.error) return c.json({ error: result.error }, 404);
+  return c.json({ ok: true, message: result.message });
+});
+
+collabRouter.post("/:id/triage/revert", async (c) => {
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as { action_id?: string };
+  if (!body.action_id) {
+    return c.json({ error: "action_id is required" }, 400);
+  }
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  if (!row) return c.json({ error: "Message not found" }, 404);
+  const msg = mapCollabRow(row as Record<string, unknown>);
+  const meta: CollabMetadata = { ...(msg.metadata ?? {}) };
+  const list = [...(meta.triage ?? [])];
+  const idx = list.findIndex((a) => a.id === body.action_id);
+  if (idx === -1) return c.json({ error: "Triage action not found" }, 404);
+  const target = { ...list[idx] };
+  if (target.created_entity_id) {
+    if (target.action === "create_task") {
+      await c.env.DB.prepare(`DELETE FROM tasks WHERE id = ?`)
+        .bind(target.created_entity_id)
+        .run();
+    } else if (target.action === "save_memory") {
+      await c.env.DB.prepare(`DELETE FROM memories WHERE id = ?`)
+        .bind(target.created_entity_id)
+        .run();
+    }
+  }
+  target.status = "reverted";
+  target.created_entity_id = null;
+  list[idx] = target;
+  meta.triage = list;
+  await c.env.DB.prepare(`UPDATE collab_messages SET metadata_json = ? WHERE id = ?`)
+    .bind(JSON.stringify(meta), id)
+    .run();
+  const updatedRow = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  return c.json({
+    ok: true,
+    message: updatedRow ? mapCollabRow(updatedRow as Record<string, unknown>) : msg,
+  });
 });

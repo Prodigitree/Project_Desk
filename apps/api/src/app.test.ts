@@ -66,6 +66,7 @@ describe("Project Desk API integration", () => {
     resolve(import.meta.dirname, "../migrations/0005_collab.sql"),
     resolve(import.meta.dirname, "../migrations/0006_user_settings.sql"),
     resolve(import.meta.dirname, "../migrations/0007_collab_harness.sql"),
+    resolve(import.meta.dirname, "../migrations/0008_collab_v019.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -384,7 +385,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.18.0");
+    assert.equal(dump.version, "0.19.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -555,7 +556,9 @@ describe("Project Desk API integration", () => {
       env
     );
     assert.equal(ev1.status, 200);
-    assert.equal(((await ev1.json()) as any).task.status, "inbox");
+    const ev1Data = (await ev1.json()) as any;
+    assert.equal(ev1Data.ok, true);
+    assert.ok(ev1Data.collab_id);
 
     const ev2 = await app.request(
       "/webhooks/feishu",
@@ -596,7 +599,7 @@ describe("Project Desk API integration", () => {
     assert.equal(relayRes.status, 201);
     const relayData = (await relayRes.json()) as any;
     assert.equal(relayData.parsed.max_depth, 2);
-    assert.match(relayData.task.detail_notes, /\[嵌套第2层\] C: 内层任务/);
+    assert.match(relayData.parsed.flat_transcript, /\[嵌套第2层\] C: 内层任务/);
 
     // 4. WeCom KF recursive merged_msg converter
     const nodes = convertWeComMergedMsg({
@@ -690,7 +693,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.18.0");
+    assert.equal(exported.version, "0.19.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1176,7 +1179,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.18.0");
+    assert.equal(((await healthRes.json()) as any).version, "0.19.0");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1219,7 +1222,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.18.0");
+    assert.equal(initData.result.serverInfo.version, "0.19.0");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1267,7 +1270,7 @@ describe("Project Desk API integration", () => {
     );
     assert.equal(pathListRes.status, 200);
     const pathListData = (await pathListRes.json()) as any;
-    assert.equal(pathListData.result.tools.length, 17);
+    assert.equal(pathListData.result.tools.length, 22);
   });
 
   it("deduplicates /webhooks/wechat/relay by external_msg_id and preserves device_name", async () => {
@@ -1369,5 +1372,208 @@ describe("Project Desk API integration", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("dispatches bot_webhook honestly (in_progress on 200, failed with error on 500)", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const settingsRes = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            aiMembers: [
+              {
+                id: "devin",
+                label: "幕僚长",
+                role: "审校",
+                aliases: ["chief"],
+                enabled: true,
+                runtime: "cloud",
+                transport: "bot_webhook",
+                autoReply: true,
+                webhookUrl: "https://bot.example/webhook",
+                webhookSecret: "sec-123",
+              },
+            ],
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(settingsRes.status, 200);
+
+    // Verify nested secret preservation when saving with empty webhookSecret
+    const keepRes = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            aiMembers: [
+              {
+                id: "devin",
+                label: "幕僚长",
+                role: "审校",
+                aliases: ["chief"],
+                enabled: true,
+                runtime: "cloud",
+                transport: "bot_webhook",
+                autoReply: true,
+                webhookUrl: "https://bot.example/webhook",
+                webhookSecret: "",
+              },
+            ],
+          },
+        }),
+      },
+      env
+    );
+    const keepData = (await keepRes.json()) as any;
+    assert.equal(keepData.settings.aiMembers[0].webhookSecret, "sec-123");
+
+    const origFetch = globalThis.fetch;
+    let mockStatus = 200;
+    let capturedAuth = "";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+      return new Response(mockStatus === 200 ? '{"ok":true}' : "boom", {
+        status: mockStatus,
+      });
+    }) as typeof fetch;
+
+    try {
+      const okRes = await app.request(
+        "/api/v1/collab",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sender: "human",
+            content: "@devin 请审核",
+            stage: "proposal",
+          }),
+        },
+        env
+      );
+      assert.equal(okRes.status, 201);
+      const okMsg = ((await okRes.json()) as any).message;
+      assert.equal(okMsg.dispatch_status, "in_progress");
+      assert.equal(capturedAuth, "Bearer sec-123");
+
+      mockStatus = 500;
+      const failRes = await app.request(
+        "/api/v1/collab",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sender: "human",
+            content: "@devin 再审核",
+            stage: "proposal",
+          }),
+        },
+        env
+      );
+      assert.equal(failRes.status, 201);
+      const failMsg = ((await failRes.json()) as any).message;
+      assert.equal(failMsg.dispatch_status, "failed");
+      assert.match(String(failMsg.dispatch_error), /HTTP 500/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("does not duplicate single-line WeChat relay text or dump into default department", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const gRes = await app.request(
+      "/api/v1/groups",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "核心业务部" }),
+      },
+      env
+    );
+    assert.equal(gRes.status, 201);
+
+    const relayRes = await app.request(
+      "/webhooks/wechat/relay",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          raw_text: "重试",
+          device_name: "微信 ClawBot",
+          external_msg_id: "wx-dup-check-1",
+        }),
+      },
+      env
+    );
+    assert.equal(relayRes.status, 201);
+    const relayData = (await relayRes.json()) as any;
+    assert.equal(relayData.task, null);
+
+    const collabRes = await app.request("/api/v1/collab?source=wechat", {}, env);
+    const collabData = (await collabRes.json()) as any;
+    assert.equal(collabData.messages.length, 1);
+    assert.equal(collabData.messages[0].content, "重试");
+  });
+
+  it("parses Feishu post rich-text messages into clean text and image attachments", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const res = await app.request(
+      "/webhooks/feishu",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          header: { event_id: "feishu-post-1", event_type: "im.message.receive_v1" },
+          event: {
+            sender: { sender_id: { open_id: "ou_test" } },
+            message: {
+              message_id: "om_post_1",
+              message_type: "post",
+              content: JSON.stringify({
+                title: "",
+                content: [
+                  [{ tag: "img", image_key: "img_v3_demo_1", width: 1080, height: 1920 }],
+                  [{ tag: "text", text: "三版新方案请审阅" }],
+                ],
+              }),
+            },
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as any;
+    assert.equal(data.task, null);
+
+    const collabRes = await app.request("/api/v1/collab?source=feishu", {}, env);
+    const collabData = (await collabRes.json()) as any;
+    assert.equal(collabData.messages.length, 1);
+    assert.equal(collabData.messages[0].content, "三版新方案请审阅");
+    assert.equal(collabData.messages[0].metadata.attachments.length, 1);
+    assert.equal(collabData.messages[0].metadata.attachments[0].kind, "image");
+    assert.equal(collabData.messages[0].metadata.attachments[0].key, "img_v3_demo_1");
   });
 });

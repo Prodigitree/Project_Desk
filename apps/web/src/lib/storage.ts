@@ -1,12 +1,102 @@
-import type { ActorProfile, AppSettings, SnapshotResponse } from "./types";
+import type { ActorProfile, AiMemberProfile, AppSettings, SnapshotResponse } from "./types";
+
+export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    role: "全能执行",
+    aliases: ["ag"],
+    enabled: true,
+    runtime: "local",
+    transport: "mcp_stdio",
+    autoReply: false,
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    role: "专项开发",
+    aliases: ["chatgpt", "gpt"],
+    enabled: true,
+    runtime: "local",
+    transport: "mcp_stdio",
+    autoReply: false,
+  },
+  {
+    id: "devin",
+    label: "幕僚长 (Devin)",
+    role: "架构审校",
+    aliases: ["chief", "chief-of-staff", "claude"],
+    enabled: true,
+    runtime: "cloud",
+    transport: "bot_webhook",
+    autoReply: true,
+    webhookUrl: "",
+    webhookSecret: "",
+  },
+  {
+    id: "gemini",
+    label: "Gemini",
+    role: "云端分析",
+    aliases: [],
+    enabled: true,
+    runtime: "cloud",
+    transport: "mcp_remote",
+    autoReply: false,
+  },
+];
 
 const DEFAULT_ACTOR_PROFILES: ActorProfile[] = [
   { id: "antigravity", label: "Antigravity", aliases: ["ag"] },
   { id: "gemini", label: "Gemini", aliases: [] },
   { id: "codex", label: "Codex", aliases: ["chatgpt", "gpt"] },
+  { id: "devin", label: "幕僚长 (Devin)", aliases: ["chief", "claude"] },
   { id: "deepseek", label: "DeepSeek", aliases: ["ds"] },
   { id: "human", label: "我自己", aliases: [] },
 ];
+
+export function deriveAiMembersFromLegacy(
+  legacyProfiles: readonly ActorProfile[] | undefined
+): AiMemberProfile[] {
+  const byId = new Map<string, AiMemberProfile>();
+  for (const def of DEFAULT_AI_MEMBERS) {
+    byId.set(def.id, { ...def, aliases: [...def.aliases] });
+  }
+  if (Array.isArray(legacyProfiles)) {
+    for (const p of legacyProfiles) {
+      const id = p.id.trim().toLowerCase();
+      if (!id || id === "human") continue;
+      if (byId.has(id)) {
+        const existing = byId.get(id)!;
+        existing.label = p.label || existing.label;
+        existing.aliases = Array.from(new Set([...existing.aliases, ...(p.aliases ?? [])]));
+      } else {
+        byId.set(id, {
+          id,
+          label: p.label || id,
+          role: "协作助手",
+          aliases: p.aliases ?? [],
+          enabled: true,
+          runtime: id === "deepseek" ? "cloud" : "local",
+          transport: id === "deepseek" ? "openai_api" : "mcp_stdio",
+          autoReply: id === "deepseek",
+        });
+      }
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function syncActorProfilesFromMembers(members: readonly AiMemberProfile[]): ActorProfile[] {
+  const out: ActorProfile[] = members.map((m) => ({
+    id: m.id,
+    label: m.label,
+    aliases: m.aliases,
+  }));
+  if (!out.some((p) => p.id === "human")) {
+    out.push({ id: "human", label: "我自己", aliases: [] });
+  }
+  return out;
+}
 
 const SETTINGS_KEY = "project_desk_settings_v1";
 const SNAPSHOT_CACHE_KEY = "project_desk_snapshot_cache_v1";
@@ -36,6 +126,7 @@ function detectDefaultApiUrl(): string {
 }
 
 export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  const syncedProfiles = syncActorProfilesFromMembers(settings.aiMembers);
   return {
     theme: settings.theme,
     density: settings.density,
@@ -44,8 +135,12 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     timeZone: settings.timeZone,
     showHolidays: settings.showHolidays,
     defaultLeaveNote: settings.defaultLeaveNote,
-    actorProfiles: settings.actorProfiles,
-    aiActors: settings.actorProfiles.map((p) => p.id),
+    aiMembers: settings.aiMembers,
+    triageModelMemberId: settings.triageModelMemberId,
+    imIngestMode: settings.imIngestMode,
+    imAutoDispatchMentions: settings.imAutoDispatchMentions,
+    actorProfiles: syncedProfiles,
+    aiActors: syncedProfiles.map((p) => p.id),
     quietHoursEnabled: settings.quietHoursEnabled,
     quietHoursStart: settings.quietHoursStart,
     quietHoursEnd: settings.quietHoursEnd,
@@ -68,10 +163,16 @@ export function mergeCloudSettings(
   cloud: Partial<AppSettings> | null | undefined
 ): AppSettings {
   if (!cloud || typeof cloud !== "object") return local;
+  const members =
+    Array.isArray(cloud.aiMembers) && cloud.aiMembers.length > 0
+      ? cloud.aiMembers
+      : Array.isArray(cloud.actorProfiles) && cloud.actorProfiles.length > 0
+        ? deriveAiMembersFromLegacy(cloud.actorProfiles)
+        : local.aiMembers;
   const profiles =
     Array.isArray(cloud.actorProfiles) && cloud.actorProfiles.length > 0
       ? cloud.actorProfiles
-      : local.actorProfiles;
+      : syncActorProfilesFromMembers(members);
   return {
     ...local,
     theme: cloud.theme ?? local.theme,
@@ -88,6 +189,21 @@ export function mergeCloudSettings(
       typeof cloud.defaultLeaveNote === "string"
         ? cloud.defaultLeaveNote
         : local.defaultLeaveNote,
+    aiMembers: members,
+    triageModelMemberId:
+      typeof cloud.triageModelMemberId === "string"
+        ? cloud.triageModelMemberId
+        : local.triageModelMemberId,
+    imIngestMode:
+      cloud.imIngestMode === "chat_only" ||
+      cloud.imIngestMode === "triage_confirm" ||
+      cloud.imIngestMode === "triage_auto"
+        ? cloud.imIngestMode
+        : local.imIngestMode,
+    imAutoDispatchMentions:
+      typeof cloud.imAutoDispatchMentions === "boolean"
+        ? cloud.imAutoDispatchMentions
+        : local.imAutoDispatchMentions,
     actorProfiles: profiles,
     aiActors: profiles.map((p) => p.id),
     quietHoursEnabled:
@@ -157,6 +273,10 @@ export function loadSettings(): AppSettings {
     quietHoursEnabled: false,
     quietHoursStart: "23:00",
     quietHoursEnd: "08:00",
+    aiMembers: DEFAULT_AI_MEMBERS,
+    triageModelMemberId: "",
+    imIngestMode: "triage_confirm",
+    imAutoDispatchMentions: true,
     aiActors: DEFAULT_ACTOR_PROFILES.map((p) => p.id),
     actorProfiles: DEFAULT_ACTOR_PROFILES,
     collabLlmEndpoint: "",
@@ -178,10 +298,14 @@ export function loadSettings(): AppSettings {
       return defaults;
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const members =
+      Array.isArray(parsed.aiMembers) && parsed.aiMembers.length > 0
+        ? parsed.aiMembers
+        : deriveAiMembersFromLegacy(parsed.actorProfiles);
     const profiles =
       Array.isArray(parsed.actorProfiles) && parsed.actorProfiles.length > 0
         ? parsed.actorProfiles
-        : defaults.actorProfiles;
+        : syncActorProfilesFromMembers(members);
     return {
       ...defaults,
       ...parsed,
@@ -189,6 +313,18 @@ export function loadSettings(): AppSettings {
       deviceId: parsed.deviceId || defaults.deviceId,
       weekStartsOn: parsed.weekStartsOn === 0 ? 0 : 1,
       timeZone: parsed.timeZone || "Asia/Shanghai",
+      aiMembers: members,
+      triageModelMemberId: parsed.triageModelMemberId || "",
+      imIngestMode:
+        parsed.imIngestMode === "chat_only" ||
+        parsed.imIngestMode === "triage_confirm" ||
+        parsed.imIngestMode === "triage_auto"
+          ? parsed.imIngestMode
+          : "triage_confirm",
+      imAutoDispatchMentions:
+        typeof parsed.imAutoDispatchMentions === "boolean"
+          ? parsed.imAutoDispatchMentions
+          : true,
       actorProfiles: profiles,
       aiActors: profiles.map((p) => p.id),
     };

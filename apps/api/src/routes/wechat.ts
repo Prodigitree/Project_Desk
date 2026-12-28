@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type ChatMessageNode, parseMergedChat } from "@project-desk/shared";
 import {
   type Env,
+  mapCollabRow,
   mapTaskRow,
   newId,
   nowIso,
@@ -10,6 +11,11 @@ import {
   tryClaimWebhookEvent,
   writeDualLog,
 } from "../db.ts";
+import {
+  dispatchMentionsForMessage,
+  loadAppSettingsFromDb,
+  runTriageForMessage,
+} from "./collab.ts";
 
 export const wechatPublicRouter = new Hono<{ Bindings: Env }>();
 export const wechatRelayRouter = new Hono<{ Bindings: Env }>();
@@ -340,84 +346,139 @@ wechatRelayRouter.post("/relay", async (c) => {
     }
   }
 
-  const groupId = await resolveDefaultGroupId(
-    c.env.DB,
-    input.group_id ?? c.env.WECHAT_DEFAULT_GROUP ?? "Daily"
-  );
-  if (!groupId) {
-    return c.json({ error: "No project group available in database" }, 400);
-  }
-
   const parsed = parseMergedChat({
     title: input.title,
     raw_text: rawInput,
     messages: input.messages as ChatMessageNode[] | undefined,
   });
 
-  const id = newId();
+  const bodyText = (parsed.flat_transcript || rawInput || "").trim();
+  const isSinglePlain = !input.title && parsed.message_count <= 1 && parsed.max_depth <= 1;
+  const cleanTitle = (
+    isSinglePlain ? bodyText : parsed.summary_title || input.title || "微信消息"
+  )
+    .trim()
+    .slice(0, 160);
+  // Avoid duplicating single-line messages like "重试\n重试" or prefixing "转发记录（1条）\n重试"
+  const collabContent =
+    isSinglePlain || !bodyText || bodyText === cleanTitle
+      ? bodyText || cleanTitle
+      : parsed.message_count <= 1 && bodyText.startsWith(cleanTitle)
+        ? bodyText
+        : cleanTitle && !bodyText.includes(cleanTitle)
+          ? `${cleanTitle}\n${bodyText}`
+          : bodyText;
+
+  // Extract @mentions if present
+  const mentionMatches = Array.from(collabContent.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) =>
+    m[1].toLowerCase()
+  );
+  const mentions = Array.from(new Set(mentionMatches));
+  const settings = await loadAppSettingsFromDb(c.env.DB);
+  const isExplicitTodo = /^#(todo|task|待办)\b/i.test(collabContent.trim());
+
+  let task: ReturnType<typeof mapTaskRow> | null = null;
   const now = nowIso();
-  const nextAction = `确认来自微信中转的 ${parsed.message_count} 条消息（嵌套${parsed.max_depth}层）`;
+  const collabId = newId();
+
+  // Only auto-create an inbox task on explicit #todo/#task or explicit group_id/project_id;
+  // never silently dump every chat message into the user's first business department.
+  let taskGroupId: string | null = null;
+  if (isExplicitTodo || input.group_id || input.project_id) {
+    taskGroupId = await resolveDefaultGroupId(
+      c.env.DB,
+      input.group_id ?? c.env.WECHAT_DEFAULT_GROUP ?? null
+    );
+    const id = newId();
+    const nextAction = `确认来自微信中转的 ${parsed.message_count} 条消息（嵌套${parsed.max_depth}层）`;
+
+    await c.env.DB.prepare(
+      `INSERT INTO tasks (
+         id, group_id, project_id, title, status, priority, owner_ai,
+         next_action, blocker, detail_notes, due_at, remind_at, recurrence_rule,
+         subtasks_json, sort_order, completed_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, 'inbox', 'p2', NULL, ?, '', ?, NULL, NULL, NULL, '[]', 0, NULL, ?, ?)`
+    )
+      .bind(
+        id,
+        taskGroupId,
+        input.project_id ?? null,
+        cleanTitle,
+        nextAction.slice(0, 300),
+        bodyText,
+        now,
+        now
+      )
+      .run();
+
+    const row = await c.env.DB.prepare(`SELECT * FROM tasks WHERE id = ?`).bind(id).first();
+    task = mapTaskRow(row as Record<string, unknown>);
+
+    await writeDualLog(c.env.DB, {
+      entityType: "task",
+      entityId: id,
+      groupId: taskGroupId,
+      projectId: task.project_id,
+      actor: "wechat-relay",
+      action: "webhook.wechat_relay",
+      summary: `收到微信中转入库收集箱：「${task.title}」`,
+      before: null,
+      after: task,
+      context: {
+        sender: input.sender ?? null,
+        participants: parsed.participants,
+        message_count: parsed.message_count,
+        max_depth: parsed.max_depth,
+      },
+    });
+  }
+
+  const metadataJson =
+    parsed.max_depth > 0 || parsed.message_count > 1
+      ? JSON.stringify({
+          merged_chat: {
+            title: cleanTitle,
+            nodes: parsed.nodes,
+          },
+        })
+      : null;
 
   await c.env.DB.prepare(
-    `INSERT INTO tasks (
-       id, group_id, project_id, title, status, priority, owner_ai,
-       next_action, blocker, detail_notes, due_at, remind_at, recurrence_rule,
-       subtasks_json, sort_order, completed_at, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, 'inbox', 'p2', NULL, ?, '', ?, NULL, NULL, NULL, '[]', 0, NULL, ?, ?)`
+    `INSERT INTO collab_messages (
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, dispatch_error, reply_to_id, metadata_json, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, 'main', 'wechat', 'wechat', ?, ?, 'note', ?, NULL, NULL, ?, ?, NULL, ?, ?)`
   )
     .bind(
-      id,
-      groupId,
-      input.project_id ?? null,
-      parsed.summary_title.slice(0, 160),
-      nextAction.slice(0, 300),
-      parsed.flat_transcript,
-      now,
+      collabId,
+      input.device_name?.trim() || "微信中转",
+      JSON.stringify(mentions),
+      mentions.length > 0 ? "pending" : "none",
+      metadataJson,
+      collabContent.slice(0, 8000),
+      task?.id ?? null,
       now
     )
     .run();
 
-  const row = await c.env.DB.prepare(`SELECT * FROM tasks WHERE id = ?`).bind(id).first();
-  const task = mapTaskRow(row as Record<string, unknown>);
-
-  await writeDualLog(c.env.DB, {
-    entityType: "task",
-    entityId: id,
-    groupId,
-    projectId: task.project_id,
-    actor: "wechat-relay",
-    action: "webhook.wechat_relay",
-    summary: `收到微信中转入库收集箱：「${task.title}」`,
-    before: null,
-    after: task,
-    context: {
-      sender: input.sender ?? null,
-      participants: parsed.participants,
-      message_count: parsed.message_count,
-      max_depth: parsed.max_depth,
-    },
-  });
-
-  try {
-    const collabContent = parsed.flat_transcript
-      ? `${task.title}\n${parsed.flat_transcript}`
-      : task.title;
-    await c.env.DB.prepare(
-      `INSERT INTO collab_messages (
-         id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
-       ) VALUES (?, 'main', 'wechat', 'wechat', ?, '[]', 'note', 'pending', ?, NULL, ?, ?)`
-    )
-      .bind(
-        newId(),
-        input.device_name?.trim() || "微信中转",
-        collabContent.slice(0, 8000),
-        id,
-        now
-      )
-      .run();
-  } catch {
-    // Non-fatal
+  const collabRow = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(collabId)
+    .first();
+  if (collabRow) {
+    const collabMsg = mapCollabRow(collabRow as Record<string, unknown>);
+    if (mentions.length > 0 && settings.imAutoDispatchMentions) {
+      await dispatchMentionsForMessage(c.env.DB, collabMsg);
+    } else if (
+      mentions.length === 0 &&
+      (settings.imIngestMode === "triage_confirm" ||
+        settings.imIngestMode === "triage_auto")
+    ) {
+      await runTriageForMessage(
+        c.env.DB,
+        collabMsg,
+        settings.imIngestMode === "triage_auto"
+      );
+    }
   }
 
-  return c.json({ ok: true, task, parsed }, 201);
+  return c.json({ ok: true, task, collab_id: collabId, parsed }, 201);
 });
