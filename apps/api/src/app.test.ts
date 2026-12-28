@@ -387,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.25.10");
+    assert.equal(dump.version, "0.25.11");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -695,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.25.10");
+    assert.equal(exported.version, "0.25.11");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1183,7 +1183,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.25.10");
+    assert.equal(((await healthRes.json()) as any).version, "0.25.11");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1226,7 +1226,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.25.10");
+    assert.equal(initData.result.serverInfo.version, "0.25.11");
 
     // Notification without id returns 202
     const notifRes = await app.request(

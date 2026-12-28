@@ -33,7 +33,7 @@ interface TaskTableViewProps {
 type GroupBy = "project" | "group" | "owner" | "status" | "none";
 type SortBy = "order" | "priority" | "updated" | "due";
 type StatusFilter = "open" | "all" | "blocked" | "done";
-type LayoutMode = "focus_split" | "grid_2col" | "list_1col";
+type LayoutMode = "master_detail" | "module_2col" | "list_1col";
 
 const PRIORITY_RANK: Record<TaskPriority, number> = {
   p0: 0,
@@ -101,7 +101,8 @@ export function TaskTableView({
   const [groupBy, setGroupBy] = useState<GroupBy>("project");
   const [sortBy, setSortBy] = useState<SortBy>("order");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("focus_split");
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("master_detail");
+  const [activeNavKey, setActiveNavKey] = useState<string>("smart:all");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
@@ -362,72 +363,179 @@ export function TaskTableView({
     setQuickDrafts((prev) => ({ ...prev, [sectionKey]: "" }));
   };
 
-  const focusSections = useMemo(() => {
+  const moduleSections = useMemo(() => {
+    const filteredIds = new Set(filteredTasks.map((t) => t.id));
+    const byId = new Map(filteredTasks.map((t) => [t.id, t]));
+    const childrenByParent = new Map<string, Task[]>();
+    for (const t of filteredTasks) {
+      if (t.parent_id && filteredIds.has(t.parent_id)) {
+        const list = childrenByParent.get(t.parent_id) ?? [];
+        list.push(t);
+        childrenByParent.set(t.parent_id, list);
+      }
+    }
+    const collectSubtree = (root: Task): Task[] => {
+      const out: Task[] = [root];
+      const visited = new Set<string>([root.id]);
+      const stack: Task[] = [...(childrenByParent.get(root.id) ?? [])];
+      while (stack.length > 0) {
+        const cur = stack.shift()!;
+        if (visited.has(cur.id)) continue;
+        visited.add(cur.id);
+        out.push(cur);
+        for (const ch of childrenByParent.get(cur.id) ?? []) {
+          stack.push(ch);
+        }
+      }
+      return out;
+    };
+
+    const result: Array<(typeof sections)[number]> = [];
+    const consumed = new Set<string>();
+
+    // 1. Intact top-level parent modules (never split parent & child!)
+    const topParents = filteredTasks.filter(
+      (t) =>
+        (!t.parent_id || !byId.has(t.parent_id)) &&
+        (childrenByParent.get(t.id)?.length ?? 0) > 0
+    );
+    for (const root of topParents) {
+      const subtree = collectSubtree(root);
+      for (const item of subtree) consumed.add(item.id);
+      const grp = groupMap.get(root.group_id);
+      const proj = root.project_id ? projectMap.get(root.project_id) : undefined;
+      result.push({
+        key: `mod:${root.id}`,
+        label: proj ? `${proj.name} · ${root.title}` : root.title,
+        color: grp?.color ?? "#64748b",
+        tasks: subtree,
+        defaultGroupId: root.group_id,
+        defaultProjectId: root.project_id,
+        defaultOwnerAi: root.owner_ai,
+        defaultStatus: "todo" as TaskStatus,
+      });
+    }
+
+    // 2. Remaining standalone tasks grouped by project / inbox
+    const restMap = new Map<string, (typeof sections)[number]>();
+    for (const t of filteredTasks) {
+      if (consumed.has(t.id)) continue;
+      const grp = groupMap.get(t.group_id);
+      const proj = t.project_id ? projectMap.get(t.project_id) : undefined;
+      const key = proj ? `proj:${proj.id}` : `inbox:${t.group_id}`;
+      const label = proj ? proj.name : grp ? `${grp.name} · 收集箱` : "未分组";
+      if (!restMap.has(key)) {
+        restMap.set(key, {
+          key,
+          label,
+          color: grp?.color ?? "#64748b",
+          tasks: [],
+          defaultGroupId: t.group_id,
+          defaultProjectId: t.project_id,
+          defaultOwnerAi: null,
+          defaultStatus: t.status === "inbox" ? "inbox" : "todo",
+        });
+      }
+      restMap.get(key)!.tasks.push(t);
+    }
+
+    for (const bucket of restMap.values()) {
+      result.push(bucket);
+    }
+    return result;
+  }, [filteredTasks, groupMap, projectMap]);
+
+  const masterNav = useMemo(() => {
     const fallbackGroupId =
       selectedGroupId !== "all"
         ? selectedGroupId
         : groups.find((g) => g.id === "inbox-unassigned")?.id ||
           groups[0]?.id ||
           "";
-    const activeTasks: Task[] = [];
-    const backlogTasks: Task[] = [];
-    for (const t of filteredTasks) {
-      const isFocus =
-        t.status !== "done" &&
-        (t.status === "in_progress" ||
-          t.status === "blocked" ||
-          t.status === "review" ||
-          t.priority === "p0" ||
-          t.priority === "p1");
-      if (isFocus) activeTasks.push(t);
-      else backlogTasks.push(t);
-    }
-    return [
-      {
-        key: "focus-active",
-        label: "正在推进 & 重点",
-        color: "#0ea5e9",
-        tasks: activeTasks,
-        defaultGroupId: fallbackGroupId,
-        defaultProjectId: null as string | null,
-        defaultOwnerAi: null as string | null,
-        defaultStatus: "in_progress" as TaskStatus,
-      },
-      {
-        key: "focus-backlog",
-        label: "待办 & 收集箱",
-        color: "#94a3b8",
-        tasks: backlogTasks,
-        defaultGroupId: fallbackGroupId,
-        defaultProjectId: null as string | null,
-        defaultOwnerAi: null as string | null,
-        defaultStatus: "todo" as TaskStatus,
-      },
-    ];
-  }, [filteredTasks, selectedGroupId, groups]);
+    const smartAll = {
+      key: "smart:all",
+      label: "全部任务",
+      color: "#64748b",
+      tasks: filteredTasks,
+      defaultGroupId: fallbackGroupId,
+      defaultProjectId: null as string | null,
+      defaultOwnerAi: null as string | null,
+      defaultStatus: "todo" as TaskStatus,
+    };
+    const smartFocus = {
+      key: "smart:focus",
+      label: "进行中 / 重点",
+      color: "#0ea5e9",
+      tasks: filteredTasks.filter(
+        (t) =>
+          t.status !== "done" &&
+          (t.status === "in_progress" ||
+            t.status === "blocked" ||
+            t.status === "review" ||
+            t.priority === "p0" ||
+            t.priority === "p1")
+      ),
+      defaultGroupId: fallbackGroupId,
+      defaultProjectId: null as string | null,
+      defaultOwnerAi: null as string | null,
+      defaultStatus: "in_progress" as TaskStatus,
+    };
+    const smartInbox = {
+      key: "smart:inbox",
+      label: "收集箱",
+      color: "#94a3b8",
+      tasks: filteredTasks.filter((t) => t.status === "inbox"),
+      defaultGroupId: fallbackGroupId,
+      defaultProjectId: null as string | null,
+      defaultOwnerAi: null as string | null,
+      defaultStatus: "inbox" as TaskStatus,
+    };
+    const smartItems = [smartAll, smartFocus, smartInbox];
+    const allItems = [...smartItems, ...moduleSections];
+    const active = allItems.find((item) => item.key === activeNavKey) ?? smartAll;
+    return { smartItems, moduleItems: moduleSections, active };
+  }, [filteredTasks, moduleSections, selectedGroupId, groups, activeNavKey]);
 
   const densityStyle = DENSITY_STYLE[settings.density] ?? DENSITY_STYLE.normal;
   const rowPy = densityStyle.rowPy;
 
-  const renderSectionCard = (section: (typeof sections)[number]) => {
+  const renderSectionCard = (
+    section: (typeof sections)[number],
+    opts?: { compact?: boolean }
+  ) => {
+    const compact = Boolean(opts?.compact);
     const treeRows = buildTreeRows(section.tasks);
+    const metaGridCls = compact
+      ? "grid shrink-0 items-center gap-2 text-xs [grid-template-columns:32px_50px] sm:[grid-template-columns:32px_62px_28px_50px]"
+      : "grid shrink-0 items-center gap-3 text-xs [grid-template-columns:34px_54px] sm:[grid-template-columns:34px_66px_116px_54px]";
+
     return (
       <section
         key={section.key}
         className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
       >
-        <div className="flex items-center justify-between border-b border-desk-border bg-desk-surfaceMuted/60 px-4 py-2.5">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-3 border-b border-desk-border bg-desk-surfaceMuted/60 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {section.color && (
               <span
-                className="h-2 w-2 rounded-full"
+                className="h-2 w-2 shrink-0 rounded-full"
                 style={{ backgroundColor: section.color }}
               />
             )}
-            <h3 className="text-xs font-bold text-desk-ink">{section.label}</h3>
-            <span className="text-xs tabular-nums text-desk-muted">
+            <h3 className="truncate text-xs font-bold text-desk-ink">
+              {section.label}
+            </h3>
+            <span className="shrink-0 text-xs tabular-nums text-desk-muted">
               {section.tasks.length}
             </span>
+          </div>
+          <div className={`${metaGridCls} text-[11px] font-medium text-desk-muted`}>
+            <span className="text-center">级别</span>
+            <span className="hidden sm:inline">状态</span>
+            <span className="hidden sm:inline text-left">
+              {compact ? "" : "负责人"}
+            </span>
+            <span className="text-right">截止</span>
           </div>
         </div>
 
@@ -449,10 +557,12 @@ export function TaskTableView({
               return (
                 <Fragment key={task.id}>
                   <div
-                    className={`group flex items-center justify-between gap-3 px-3.5 transition hover:bg-desk-surfaceMuted/50 ${rowPy}`}
-                    style={depth > 0 ? { paddingLeft: `${depth * 24 + 14}px` } : undefined}
+                    className={`group flex items-center justify-between gap-3 px-4 transition hover:bg-desk-surfaceMuted/50 ${rowPy}`}
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <div
+                      className="flex min-w-0 flex-1 items-center gap-2"
+                      style={depth > 0 ? { paddingLeft: `${depth * 22}px` } : undefined}
+                    >
                       {hasChildren ? (
                         <button
                           type="button"
@@ -526,44 +636,57 @@ export function TaskTableView({
                     <button
                       type="button"
                       onClick={() => onSelectTask(task)}
-                      className="flex shrink-0 items-center gap-2.5 text-xs"
+                      className={metaGridCls}
                     >
                       <span
-                        className={`w-6 text-right uppercase tabular-nums ${PRIORITY_TEXT_CLS[task.priority]}`}
+                        className={`text-center uppercase tabular-nums ${PRIORITY_TEXT_CLS[task.priority]}`}
                       >
                         {task.priority}
                       </span>
 
-                      <span className="hidden w-14 items-center gap-1.5 text-desk-muted sm:inline-flex">
-                        <span className={`h-1.5 w-1.5 rounded-full ${stMeta.dot}`} />
-                        {stMeta.label}
+                      <span className="hidden items-center gap-1.5 whitespace-nowrap text-desk-muted sm:inline-flex">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${stMeta.dot}`} />
+                        <span className="truncate">{stMeta.label}</span>
                       </span>
 
-                      <span className="hidden w-20 items-center justify-end gap-1.5 text-desk-muted xl:inline-flex">
+                      <span className="hidden min-w-0 items-center gap-1.5 text-desk-muted sm:inline-flex">
                         {task.owner_ai ? (
-                          <>
-                            <EntityAvatar
-                              hint={{
-                                id: task.owner_ai,
-                                label: owner.label,
-                                avatar: owner.avatar,
-                                modelId: owner.modelId,
-                              }}
-                              settings={settings}
-                              size="xs"
-                            />
-                            <span className="truncate">{owner.label}</span>
-                          </>
+                          compact ? (
+                            <span title={owner.label} className="inline-flex">
+                              <EntityAvatar
+                                hint={{
+                                  id: task.owner_ai,
+                                  label: owner.label,
+                                  avatar: owner.avatar,
+                                  modelId: owner.modelId,
+                                }}
+                                settings={settings}
+                                size="xs"
+                              />
+                            </span>
+                          ) : (
+                            <>
+                              <EntityAvatar
+                                hint={{
+                                  id: task.owner_ai,
+                                  label: owner.label,
+                                  avatar: owner.avatar,
+                                  modelId: owner.modelId,
+                                }}
+                                settings={settings}
+                                size="xs"
+                              />
+                              <span className="truncate">{owner.label}</span>
+                            </>
+                          )
                         ) : (
-                          <span className="text-desk-muted/50">—</span>
+                          <span className="text-desk-muted/40">—</span>
                         )}
                       </span>
 
-                      {dueShort && (
-                        <span className="w-10 text-right tabular-nums text-desk-muted">
-                          {dueShort}
-                        </span>
-                      )}
+                      <span className="text-right tabular-nums text-desk-muted">
+                        {dueShort || <span className="text-desk-muted/40">—</span>}
+                      </span>
                     </button>
                   </div>
                 </Fragment>
@@ -571,7 +694,7 @@ export function TaskTableView({
             })
           )}
 
-          <div className="px-3.5 py-2">
+          <div className="px-4 py-2">
             <input
               type="text"
               disabled={offline}
@@ -602,7 +725,7 @@ export function TaskTableView({
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4">
+    <div className="w-full space-y-4">
       {/* Single-Row Clean Toolbar (Group Filter First!) */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -654,9 +777,9 @@ export function TaskTableView({
           <div className="inline-flex items-center rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
             {(
               [
-                { id: "focus_split", label: "双栏焦距" },
-                { id: "grid_2col", label: "双列分组" },
-                { id: "list_1col", label: "单列清单" },
+                { id: "master_detail", label: "目录双栏" },
+                { id: "module_2col", label: "模块双列" },
+                { id: "list_1col", label: "完整清单" },
               ] as const
             ).map((opt) => (
               <button
@@ -793,18 +916,91 @@ export function TaskTableView({
         </div>
       </div>
 
-      {/* Grouped / 2-Column Task Lists */}
+      {/* Master-Detail / Intact 2-Col Modules / Aligned Full List */}
       {filteredTasks.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-desk-border py-14 text-center text-xs text-desk-muted">
           没有符合条件的任务
         </div>
-      ) : layoutMode === "focus_split" ? (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          {focusSections.map((section) => renderSectionCard(section))}
+      ) : layoutMode === "master_detail" ? (
+        <div className="flex flex-col items-start gap-4 lg:flex-row">
+          <aside className="w-full shrink-0 space-y-1 rounded-2xl border border-desk-border bg-desk-surface p-2.5 shadow-sm lg:w-[270px]">
+            <div className="px-2 pb-1 text-[11px] font-semibold text-desk-muted">
+              视图
+            </div>
+            {masterNav.smartItems.map((item) => {
+              const active = masterNav.active.key === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setActiveNavKey(item.key)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                    active
+                      ? "bg-desk-accent text-desk-accentFg font-semibold shadow-sm"
+                      : "text-desk-ink hover:bg-desk-surfaceMuted"
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                  <span
+                    className={`shrink-0 text-[11px] tabular-nums ${
+                      active ? "opacity-80" : "text-desk-muted"
+                    }`}
+                  >
+                    {item.tasks.length}
+                  </span>
+                </button>
+              );
+            })}
+
+            {masterNav.moduleItems.length > 0 && (
+              <>
+                <div className="my-2 border-t border-desk-border" />
+                <div className="px-2 pb-1 text-[11px] font-semibold text-desk-muted">
+                  模块与项目
+                </div>
+                {masterNav.moduleItems.map((item) => {
+                  const active = masterNav.active.key === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setActiveNavKey(item.key)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                        active
+                          ? "bg-desk-accent text-desk-accentFg font-semibold shadow-sm"
+                          : "text-desk-ink hover:bg-desk-surfaceMuted"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span
+                        className={`shrink-0 text-[11px] tabular-nums ${
+                          active ? "opacity-80" : "text-desk-muted"
+                        }`}
+                      >
+                        {item.tasks.length}
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+          </aside>
+
+          <div className="min-w-0 w-full flex-1">
+            {renderSectionCard(masterNav.active)}
+          </div>
         </div>
-      ) : layoutMode === "grid_2col" ? (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          {sections.map((section) => renderSectionCard(section))}
+      ) : layoutMode === "module_2col" ? (
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+          {moduleSections.map((section) =>
+            renderSectionCard(section, { compact: true })
+          )}
         </div>
       ) : (
         <div className={densityStyle.sectionGap}>
