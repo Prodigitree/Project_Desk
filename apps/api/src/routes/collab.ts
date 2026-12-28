@@ -132,18 +132,185 @@ const ReviewRequestSchema = z.object({
   thread_id: z.string().min(1).max(120).optional().default("main"),
   content: z.string().min(1).max(16000),
   mentions: z.array(z.string().min(1).max(64)).max(20).optional(),
-  llm_endpoint: z.string().url(),
-  llm_api_key: z.string().min(1),
-  llm_model: z.string().min(1).max(120),
+  llm_endpoint: z.string().url().optional(),
+  llm_api_key: z.string().min(1).optional(),
+  llm_model: z.string().min(1).max(120).optional(),
   system_context: z.string().max(4000).optional(),
   actor: z.string().min(1).max(64).optional(),
 });
+
+const ModelsRequestSchema = z.object({
+  llm_endpoint: z.string().url().optional(),
+  llm_api_key: z.string().min(1).optional(),
+});
+
+function resolveApiBaseUrl(endpoint: string): string {
+  return endpoint
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/chat\/completions$/i, "")
+    .replace(/\/models$/i, "");
+}
 
 function resolveChatCompletionsUrl(endpoint: string): string {
   const clean = endpoint.trim().replace(/\/+$/, "");
   if (clean.endsWith("/chat/completions")) return clean;
   return `${clean}/chat/completions`;
 }
+
+async function loadLlmSettingsFromDb(
+  db: Env["DB"]
+): Promise<{ endpoint: string; apiKey: string; model: string }> {
+  try {
+    const row = (await db
+      .prepare(`SELECT value_json FROM user_settings WHERE key = 'default'`)
+      .first()) as { value_json?: string } | null;
+    if (!row?.value_json) return { endpoint: "", apiKey: "", model: "" };
+    const parsed = JSON.parse(String(row.value_json)) as Record<string, unknown>;
+    return {
+      endpoint:
+        typeof parsed.collabLlmEndpoint === "string" ? parsed.collabLlmEndpoint.trim() : "",
+      apiKey:
+        typeof parsed.collabLlmApiKey === "string" ? parsed.collabLlmApiKey.trim() : "",
+      model: typeof parsed.collabLlmModel === "string" ? parsed.collabLlmModel.trim() : "",
+    };
+  } catch {
+    return { endpoint: "", apiKey: "", model: "" };
+  }
+}
+
+function extractModelPricing(item: Record<string, unknown>): {
+  prompt?: string;
+  completion?: string;
+  unit?: string;
+} | null {
+  const pricing = item.pricing as Record<string, unknown> | undefined;
+  if (pricing && typeof pricing === "object") {
+    const prompt = pricing.prompt ?? pricing.input;
+    const completion = pricing.completion ?? pricing.output;
+    const unit = pricing.unit;
+    if (prompt !== undefined || completion !== undefined) {
+      return {
+        prompt: prompt !== undefined ? String(prompt) : undefined,
+        completion: completion !== undefined ? String(completion) : undefined,
+        unit: unit !== undefined ? String(unit) : undefined,
+      };
+    }
+  }
+  const inputPrice = item.input_price ?? item.price;
+  const outputPrice = item.output_price;
+  if (inputPrice !== undefined || outputPrice !== undefined) {
+    return {
+      prompt: inputPrice !== undefined ? String(inputPrice) : undefined,
+      completion: outputPrice !== undefined ? String(outputPrice) : undefined,
+    };
+  }
+  return null;
+}
+
+// Fetch available models (and optional billing/balance) from an OpenAI-compatible router.
+// API keys are used strictly in-memory for the outbound request and NEVER logged or echoed.
+collabRouter.post("/models", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = ModelsRequestSchema.safeParse(body ?? {});
+  if (!parsed.success) {
+    return c.json({ error: "Invalid models request", details: parsed.error.flatten() }, 400);
+  }
+  const saved = await loadLlmSettingsFromDb(c.env.DB);
+  const endpoint = (parsed.data.llm_endpoint ?? "").trim() || saved.endpoint;
+  const apiKey = (parsed.data.llm_api_key ?? "").trim() || saved.apiKey;
+
+  if (!endpoint || !apiKey) {
+    return c.json({ error: "请先填写 API Base URL 和 API Key" }, 400);
+  }
+
+  const baseUrl = resolveApiBaseUrl(endpoint);
+  let modelsRes: Response;
+  try {
+    modelsRes = await fetch(`${baseUrl}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+    });
+  } catch (err) {
+    return c.json(
+      { error: `拉取模型列表失败：${err instanceof Error ? err.message : String(err)}` },
+      502
+    );
+  }
+
+  const modelsText = await modelsRes.text();
+  if (!modelsRes.ok) {
+    return c.json(
+      { error: `上游 /models 返回 HTTP ${modelsRes.status}：${modelsText.slice(0, 260)}` },
+      502
+    );
+  }
+
+  let rawModels: Array<Record<string, unknown>> = [];
+  try {
+    const json = JSON.parse(modelsText) as { data?: unknown; models?: unknown };
+    if (Array.isArray(json.data)) {
+      rawModels = json.data as Array<Record<string, unknown>>;
+    } else if (Array.isArray(json.models)) {
+      rawModels = json.models as Array<Record<string, unknown>>;
+    }
+  } catch {
+    return c.json({ error: "上游 /models 返回了无法解析的非 JSON 响应" }, 502);
+  }
+
+  const models = rawModels
+    .map((item) => {
+      const id = String(item.id ?? item.name ?? "").trim();
+      if (!id) return null;
+      return {
+        id,
+        owned_by: typeof item.owned_by === "string" ? item.owned_by : undefined,
+        pricing: extractModelPricing(item),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  // Best-effort billing/quota probe (silent when unsupported)
+  let billing: {
+    hard_limit_usd?: number | null;
+    soft_limit_usd?: number | null;
+    currency?: string;
+  } | null = null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const billRes = await fetch(`${baseUrl}/dashboard/billing/subscription`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (billRes.ok) {
+      const billJson = (await billRes.json()) as Record<string, unknown>;
+      if (
+        typeof billJson.hard_limit_usd === "number" ||
+        typeof billJson.soft_limit_usd === "number"
+      ) {
+        billing = {
+          hard_limit_usd:
+            typeof billJson.hard_limit_usd === "number" ? billJson.hard_limit_usd : null,
+          soft_limit_usd:
+            typeof billJson.soft_limit_usd === "number" ? billJson.soft_limit_usd : null,
+          currency: typeof billJson.currency === "string" ? billJson.currency : "USD",
+        };
+      }
+    }
+  } catch {
+    billing = null;
+  }
+
+  return c.json({ ok: true, models, billing });
+});
 
 function parseReviewJson(raw: string): { verdict: CollabVerdict; reply: string } {
   const trimmed = raw.trim();
@@ -189,7 +356,14 @@ collabRouter.post("/review", async (c) => {
     return c.json({ error: "Invalid review request", details: parsed.error.flatten() }, 400);
   }
   const input = parsed.data;
-  const targetUrl = resolveChatCompletionsUrl(input.llm_endpoint);
+  const saved = await loadLlmSettingsFromDb(c.env.DB);
+  const resolvedEndpoint = (input.llm_endpoint ?? "").trim() || saved.endpoint;
+  const resolvedApiKey = (input.llm_api_key ?? "").trim() || saved.apiKey;
+  const resolvedModel = (input.llm_model ?? "").trim() || saved.model;
+  if (!resolvedEndpoint || !resolvedApiKey || !resolvedModel) {
+    return c.json({ error: "请先配置 API Base URL、API Key 与模型名" }, 400);
+  }
+  const targetUrl = resolveChatCompletionsUrl(resolvedEndpoint);
 
   const systemPrompt = [
     "你是 Daily: Project Desk 的多 AI 协作评审员。",
@@ -207,10 +381,10 @@ collabRouter.post("/review", async (c) => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${input.llm_api_key}`,
+        Authorization: `Bearer ${resolvedApiKey}`,
       },
       body: JSON.stringify({
-        model: input.llm_model,
+        model: resolvedModel,
         temperature: 0.2,
         messages: [
           { role: "system", content: systemPrompt },
@@ -234,11 +408,42 @@ collabRouter.post("/review", async (c) => {
   }
 
   let assistantContent = "";
+  let usage: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    cost?: number;
+  } | null = null;
   try {
     const data = JSON.parse(upstreamText) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        cost?: number;
+        total_cost?: number;
+      };
     };
     assistantContent = String(data.choices?.[0]?.message?.content ?? "").trim();
+    if (data.usage && typeof data.usage === "object") {
+      usage = {
+        prompt_tokens:
+          typeof data.usage.prompt_tokens === "number" ? data.usage.prompt_tokens : undefined,
+        completion_tokens:
+          typeof data.usage.completion_tokens === "number"
+            ? data.usage.completion_tokens
+            : undefined,
+        total_tokens:
+          typeof data.usage.total_tokens === "number" ? data.usage.total_tokens : undefined,
+        cost:
+          typeof data.usage.cost === "number"
+            ? data.usage.cost
+            : typeof data.usage.total_cost === "number"
+              ? data.usage.total_cost
+              : undefined,
+      };
+    }
   } catch {
     return c.json({ error: "上游评审接口返回了无法解析的非 JSON 响应" }, 502);
   }
@@ -263,8 +468,8 @@ collabRouter.post("/review", async (c) => {
     .bind(
       id,
       input.thread_id,
-      input.llm_model,
-      input.llm_model,
+      resolvedModel,
+      resolvedModel,
       JSON.stringify(mentions),
       verdict.suggested_owners.length > 0 ? "pending" : "none",
       reply,
@@ -281,15 +486,15 @@ collabRouter.post("/review", async (c) => {
   await writeDualLog(c.env.DB, {
     entityType: "collab",
     entityId: id,
-    actor: input.actor ?? input.llm_model,
+    actor: input.actor ?? resolvedModel,
     action: "collab.review",
     summary: `AI 评审 [${input.thread_id}] (${verdict.recommendation})：${reply.slice(0, 60)}`,
     before: null,
     after: message,
-    context: { model: input.llm_model },
+    context: { model: resolvedModel, usage },
   });
 
-  return c.json({ message }, 201);
+  return c.json({ message, model: resolvedModel, usage }, 201);
 });
 
 collabRouter.patch("/:id", async (c) => {

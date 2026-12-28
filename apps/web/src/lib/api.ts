@@ -7,6 +7,9 @@ import type {
   CollabStage,
   CollabVerdict,
   DayInfo,
+  LlmBillingInfo,
+  LlmModelInfo,
+  LlmUsageInfo,
   Memory,
   PendingRemindersResponse,
   ProjectGroup,
@@ -316,14 +319,28 @@ export function createApiClient(settings: AppSettings) {
       thread_id?: string;
       content: string;
       mentions?: string[];
-      llm_endpoint: string;
-      llm_api_key: string;
-      llm_model: string;
+      llm_endpoint?: string;
+      llm_api_key?: string;
+      llm_model?: string;
       system_context?: string;
     }) =>
-      reqJson<{ message: CollabMessage }>("/api/v1/collab/review", {
+      reqJson<{
+        message: CollabMessage;
+        model?: string;
+        usage?: LlmUsageInfo | null;
+      }>("/api/v1/collab/review", {
         method: "POST",
         body: input,
+      }),
+
+    fetchLlmModels: (input?: { llm_endpoint?: string; llm_api_key?: string }) =>
+      reqJson<{
+        ok: boolean;
+        models: LlmModelInfo[];
+        billing: LlmBillingInfo | null;
+      }>("/api/v1/collab/models", {
+        method: "POST",
+        body: input ?? {},
       }),
 
     deleteCollabMessage: (id: string) =>

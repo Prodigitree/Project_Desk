@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.14.4");
+    assert.equal(dump.version, "0.15.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.14.4");
+    assert.equal(exported.version, "0.15.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -805,6 +805,77 @@ describe("Project Desk API integration", () => {
     assert.equal(data.settings.feishuAppId, "cli_keep_me");
     assert.equal(data.settings.feishuAppSecret, "sec_keep_me");
     assert.equal(data.settings.theme, "dark");
+  });
+
+  it("fetches model list and optional pricing from OpenAI-compatible router using D1 fallback", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            collabLlmEndpoint: "https://router.example.com/v1",
+            collabLlmApiKey: "sk-test-router-key",
+          },
+        }),
+      },
+      env
+    );
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/models")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "deepseek-chat",
+                owned_by: "deepseek",
+                pricing: { prompt: "0.001", completion: "0.002", unit: "1k" },
+              },
+              { id: "qwen-max", owned_by: "alibaba" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.includes("/dashboard/billing/subscription")) {
+        return new Response(
+          JSON.stringify({ hard_limit_usd: 50, soft_limit_usd: 40 }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const res = await app.request(
+        "/api/v1/collab/models",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        },
+        env
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as any;
+      assert.equal(body.ok, true);
+      assert.equal(body.models.length, 2);
+      assert.equal(body.models[0].id, "deepseek-chat");
+      assert.equal(body.models[0].pricing.prompt, "0.001");
+      assert.equal(body.billing.hard_limit_usd, 50);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it("decrypts Feishu AES-256-CBC encrypted url_verification using D1 user_settings", async () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Brain,
   Check,
+  CheckCircle2,
   Copy,
   ListPlus,
   MessageSquare,
@@ -16,6 +17,7 @@ import type {
   CollabMessage,
   CollabSource,
   CollabStage,
+  LlmUsageInfo,
   ProjectGroup,
   ProjectWithDecisions,
 } from "../lib/types";
@@ -53,7 +55,7 @@ interface CollabViewProps {
     llm_api_key: string;
     llm_model: string;
     system_context?: string;
-  }) => Promise<CollabMessage>;
+  }) => Promise<{ message: CollabMessage; model?: string; usage?: LlmUsageInfo | null }>;
   onDeleteMessage: (id: string) => Promise<void>;
   onCreateTaskFromMsg: (input: {
     group_id: string;
@@ -234,6 +236,20 @@ export function CollabView({
     }
   };
 
+  const [lastReviewUsage, setLastReviewUsage] = useState<{
+    model?: string;
+    usage?: LlmUsageInfo | null;
+  } | null>(null);
+
+  const formatWaitLabel = (iso: string) => {
+    const ms = Date.now() - Date.parse(iso);
+    if (!Number.isFinite(ms) || ms < 60_000) return "刚刚";
+    const h = Math.floor(ms / 3_600_000);
+    if (h < 1) return `等待 ${Math.floor(ms / 60_000)}m`;
+    if (h < 24) return `等待 ${h}h`;
+    return `等待 ${Math.floor(h / 24)}天`;
+  };
+
   const handleAiReview = async () => {
     if (!draft.trim() || offline) return;
     if (!hasLlmConfig) {
@@ -254,7 +270,7 @@ export function CollabView({
       const activeProject = threadId.startsWith("project:")
         ? projects.find((p) => `project:${p.id}` === threadId)
         : null;
-      await onRunReview({
+      const reviewRes = await onRunReview({
         thread_id: threadId,
         content: userContent,
         llm_endpoint: settings.collabLlmEndpoint.trim(),
@@ -264,6 +280,9 @@ export function CollabView({
           ? `当前项目：${activeProject.name}\n简报：${activeProject.brief}`
           : undefined,
       });
+      if (reviewRes && (reviewRes.model || reviewRes.usage)) {
+        setLastReviewUsage({ model: reviewRes.model, usage: reviewRes.usage });
+      }
       setDraft("");
       await load();
       onNotify("已完成 AI 可行性与价值增量评审");
@@ -464,6 +483,26 @@ export function CollabView({
                   </button>
                   {!offline && (
                     <>
+                      {(m.dispatch_status === "pending" ||
+                        m.dispatch_status === "in_progress") && (
+                        <>
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                            {formatWaitLabel(m.created_at)}
+                          </span>
+                          <button
+                            onClick={async () => {
+                              await onUpdateMessage(m.id, { dispatch_status: "done" });
+                              await load();
+                              onNotify("已标记解决");
+                            }}
+                            title="标记解决"
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            标记解决
+                          </button>
+                        </>
+                      )}
                       <button
                         onClick={() => void handleTurnIntoTask(m)}
                         title="转为任务"
@@ -609,6 +648,17 @@ export function CollabView({
               >
                 去配置在线评审模型
               </button>
+            )}
+            {lastReviewUsage && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                上次评审：{lastReviewUsage.model ?? settings.collabLlmModel}
+                {lastReviewUsage.usage?.total_tokens !== undefined
+                  ? ` · ${lastReviewUsage.usage.total_tokens} tok`
+                  : ""}
+                {lastReviewUsage.usage?.cost !== undefined
+                  ? ` · ${lastReviewUsage.usage.cost}`
+                  : ""}
+              </span>
             )}
           </div>
 

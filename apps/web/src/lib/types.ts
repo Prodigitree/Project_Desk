@@ -61,7 +61,39 @@ export interface PendingRemindersResponse {
   reminders: PendingReminder[];
 }
 
-export type ViewKey = "table" | "collab" | "projects" | "calendar" | "logs" | "settings";
+export type ViewKey =
+  | "tower"
+  | "table"
+  | "collab"
+  | "projects"
+  | "calendar"
+  | "logs"
+  | "settings";
+
+export interface LlmModelPricing {
+  prompt?: string;
+  completion?: string;
+  unit?: string;
+}
+
+export interface LlmModelInfo {
+  id: string;
+  owned_by?: string;
+  pricing?: LlmModelPricing | null;
+}
+
+export interface LlmBillingInfo {
+  hard_limit_usd?: number | null;
+  soft_limit_usd?: number | null;
+  currency?: string;
+}
+
+export interface LlmUsageInfo {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+}
 
 export interface ActorProfile {
   id: string;

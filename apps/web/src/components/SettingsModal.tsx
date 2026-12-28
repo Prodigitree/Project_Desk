@@ -16,14 +16,20 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import type { ActorProfile, AppSettings, ViewKey } from "../lib/types";
+import type {
+  ActorProfile,
+  AppSettings,
+  LlmBillingInfo,
+  LlmModelInfo,
+  ViewKey,
+} from "../lib/types";
 import { createApiClient } from "../lib/api";
 import { clearCachedSnapshot } from "../lib/storage";
 import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.14.4";
+const CURRENT_VERSION = "0.15.0";
 
 type SettingsTab =
   | "appearance"
@@ -61,6 +67,10 @@ export function SettingsModal({
   const [relayMsg, setRelayMsg] = useState<string | null>(null);
   const [testingFeishu, setTestingFeishu] = useState(false);
   const [feishuMsg, setFeishuMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<LlmModelInfo[]>([]);
+  const [fetchedBilling, setFetchedBilling] = useState<LlmBillingInfo | null>(null);
+  const [modelsMsg, setModelsMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{
     checked: boolean;
     version: string | null;
@@ -149,6 +159,34 @@ export function SettingsModal({
       ? window.location.origin
       : "https://project-desk-api.prodigitree.workers.dev";
   const baseApi = (draft.apiUrl || defaultOrigin).trim().replace(/\/+$/, "");
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setModelsMsg(null);
+    try {
+      const api = createApiClient(draft);
+      const res = await api.fetchLlmModels({
+        llm_endpoint: draft.collabLlmEndpoint.trim() || undefined,
+        llm_api_key: draft.collabLlmApiKey.trim() || undefined,
+      });
+      setFetchedModels(res.models ?? []);
+      setFetchedBilling(res.billing ?? null);
+      if (res.models?.length > 0 && !draft.collabLlmModel.trim()) {
+        setDraft((prev) => ({ ...prev, collabLlmModel: res.models[0].id }));
+      }
+      setModelsMsg({
+        ok: true,
+        text: `已拉取 ${res.models?.length ?? 0} 个模型`,
+      });
+    } catch (err) {
+      setModelsMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "拉取模型失败",
+      });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
 
   const copyText = async (key: string, text: string) => {
     await navigator.clipboard.writeText(text);
@@ -537,16 +575,45 @@ export function SettingsModal({
                   </button>
                 </div>
 
-                {/* Optional online LLM reviewer config (localStorage only) */}
+                {/* Optional online LLM reviewer config (localStorage + private D1) */}
                 <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/40">
-                  <div>
-                    <h4 className="font-semibold text-slate-800 dark:text-slate-200">
-                      在线评审模型
-                    </h4>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                      兼容 OpenAI 格式接口，仅存本地浏览器。
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-semibold text-slate-800 dark:text-slate-200">
+                        多模型路由 / 在线评审模型
+                      </h4>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        兼容 OpenAI 格式接口，支持一键拉取模型列表与计费信息。
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleFetchModels()}
+                      disabled={fetchingModels}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${fetchingModels ? "animate-spin" : ""}`} />
+                      拉取模型列表
+                    </button>
                   </div>
+                  {modelsMsg && (
+                    <div
+                      className={`flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] ${
+                        modelsMsg.ok
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          : "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                      }`}
+                    >
+                      <span>{modelsMsg.text}</span>
+                      {fetchedBilling &&
+                        (fetchedBilling.hard_limit_usd !== null &&
+                          fetchedBilling.hard_limit_usd !== undefined) && (
+                          <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-900/60">
+                            额度：{fetchedBilling.currency ?? "USD"} {fetchedBilling.hard_limit_usd}
+                          </span>
+                        )}
+                    </div>
+                  )}
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-500">API Base URL</label>
@@ -561,16 +628,45 @@ export function SettingsModal({
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] text-slate-500">模型名</label>
-                      <input
-                        value={draft.collabLlmModel}
-                        onChange={(e) =>
-                          setDraft({ ...draft, collabLlmModel: e.target.value })
-                        }
-                        placeholder="gpt-4.1-mini"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
-                      />
+                      {fetchedModels.length > 0 ? (
+                        <RoundedSelect
+                          size="sm"
+                          className="w-full"
+                          value={draft.collabLlmModel}
+                          onChange={(v) => setDraft({ ...draft, collabLlmModel: v })}
+                          options={fetchedModels.map((m) => {
+                            const priceText =
+                              m.pricing && (m.pricing.prompt || m.pricing.completion)
+                                ? ` (${m.pricing.prompt ?? "-"}/${m.pricing.completion ?? "-"}${m.pricing.unit ? ` per ${m.pricing.unit}` : ""})`
+                                : "";
+                            return {
+                              value: m.id,
+                              label: `${m.id}${priceText}`,
+                            };
+                          })}
+                        />
+                      ) : (
+                        <input
+                          value={draft.collabLlmModel}
+                          onChange={(e) =>
+                            setDraft({ ...draft, collabLlmModel: e.target.value })
+                          }
+                          placeholder="gpt-4.1-mini"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      )}
                     </div>
                   </div>
+                  {fetchedModels.length > 0 && (
+                    <input
+                      value={draft.collabLlmModel}
+                      onChange={(e) =>
+                        setDraft({ ...draft, collabLlmModel: e.target.value })
+                      }
+                      placeholder="也可直接输入自定义模型 ID"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-[11px] outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  )}
                   <div>
                     <label className="mb-1 block text-[11px] text-slate-500">API Key</label>
                     <div className="flex items-center gap-2">

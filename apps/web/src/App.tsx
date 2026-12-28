@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  LayoutDashboard,
   Table2,
   MessageSquare,
   FolderKanban,
@@ -18,6 +19,8 @@ import {
 import type {
   AiLog,
   AppSettings,
+  CollabDispatchStatus,
+  CollabMessage,
   PendingReminder,
   SnapshotResponse,
   Task,
@@ -42,6 +45,7 @@ import type {
   TaskPriority,
   TaskStatus,
 } from "@project-desk/shared";
+import { ControlTowerView } from "./components/ControlTowerView";
 import { TaskTableView } from "./components/TaskTableView";
 import { formatWeekdayZh, todayYmdInTz } from "./lib/time";
 import { CollabView } from "./components/CollabView";
@@ -75,6 +79,7 @@ export function App() {
     return cached ? { ...EMPTY_SNAPSHOT, ...cached, memories: cached.memories ?? [] } : EMPTY_SNAPSHOT;
   });
   const [aiLogs, setAiLogs] = useState<AiLog[]>([]);
+  const [collabMessages, setCollabMessages] = useState<CollabMessage[]>([]);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -115,6 +120,10 @@ export function App() {
       saveCachedSnapshot(normalized);
       setOffline(false);
       setErrorMsg(null);
+      api
+        .getCollabMessages()
+        .then((res) => setCollabMessages(res.messages ?? []))
+        .catch(() => {});
     } catch (err) {
       setOffline(true);
       setErrorMsg(err instanceof Error ? err.message : "连接后端失败");
@@ -138,6 +147,10 @@ export function App() {
       saveCachedSnapshot(normalized);
       setOffline(false);
       setErrorMsg(null);
+      api
+        .getCollabMessages()
+        .then((res) => setCollabMessages(res.messages ?? []))
+        .catch(() => {});
     } catch {
       // Keep UI calm during transient background poll errors
     } finally {
@@ -353,6 +366,7 @@ export function App() {
   };
 
   const navItems: { key: ViewKey; label: string; icon: typeof Table2 }[] = [
+    { key: "tower", label: "控制塔", icon: LayoutDashboard },
     { key: "table", label: "任务表", icon: Table2 },
     { key: "collab", label: "协作讨论", icon: MessageSquare },
     { key: "projects", label: "项目与记忆", icon: FolderKanban },
@@ -396,7 +410,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-slate-400">v0.14.4</span>
+              <span className="text-[11px] font-medium text-slate-400">v0.15.0</span>
             </div>
           </div>
           <button
@@ -550,6 +564,23 @@ export function App() {
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        {view === "tower" && (
+          <ControlTowerView
+            snapshot={snapshot}
+            collabMessages={collabMessages}
+            settings={settings}
+            onSelectTask={setActiveTask}
+            onUpdateTask={handleUpdateTask}
+            onUpdateCollabStatus={async (id: string, status: CollabDispatchStatus) => {
+              await api.updateCollabMessage(id, { dispatch_status: status });
+              const res = await api.getCollabMessages();
+              setCollabMessages(res.messages ?? []);
+              showToast("已更新协同状态");
+            }}
+            onNavigate={setView}
+          />
+        )}
+
         {view === "table" && (
           <TaskTableView
             groups={snapshot.groups}
@@ -578,8 +609,7 @@ export function App() {
               return res.message;
             }}
             onRunReview={async (input) => {
-              const res = await api.runCollabReview(input);
-              return res.message;
+              return api.runCollabReview(input);
             }}
             onDeleteMessage={async (id) => {
               await api.deleteCollabMessage(id);
