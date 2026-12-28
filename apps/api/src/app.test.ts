@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createApp } from "./index.ts";
 import { convertWeComMergedMsg } from "./routes/wechat.ts";
+import { enforceR2QuotaAndTrack } from "./routes/media.ts";
 import type { Env } from "./db.ts";
 
 function createTestD1(sqlPaths: string[]): D1Database {
@@ -386,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.19.1");
+    assert.equal(dump.version, "0.19.2");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -694,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.19.1");
+    assert.equal(exported.version, "0.19.2");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1180,7 +1181,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.19.1");
+    assert.equal(((await healthRes.json()) as any).version, "0.19.2");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1223,7 +1224,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.19.1");
+    assert.equal(initData.result.serverInfo.version, "0.19.2");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1669,5 +1670,70 @@ describe("Project Desk API integration", () => {
     assert.equal(listData.messages.length, 1);
     assert.equal(listData.messages[0].content, "这张图是新版首页稿");
     assert.equal(listData.messages[0].metadata.attachments.length, 1);
+  });
+
+  it("tracks R2 quota and evicts oldest objects before exceeding hard cap", async () => {
+    const db = createTestD1(migrationPaths);
+    const store = new Map<string, Uint8Array>();
+    const deletedKeys: string[] = [];
+    const mockR2 = {
+      async put(key: string, value: Uint8Array) {
+        store.set(key, value);
+      },
+      async get(key: string) {
+        const buf = store.get(key);
+        if (!buf) return null;
+        return {
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(buf);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: "image/png" },
+        };
+      },
+      async delete(key: string) {
+        deletedKeys.push(key);
+        store.delete(key);
+      },
+    } as unknown as R2Bucket;
+
+    const app = createApp();
+    const env: Env = { DB: db, MEDIA: mockR2, DEV_ALLOW_NO_AUTH: "true" };
+
+    const b64 = btoa("hello-r2-media");
+    const uploadRes = await app.request(
+      "/api/v1/media",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mime: "text/plain", name: "a.txt", data_base64: b64 }),
+      },
+      env
+    );
+    assert.equal(uploadRes.status, 201);
+    const uploaded = (await uploadRes.json()) as any;
+    assert.ok(store.has(uploaded.id));
+
+    const quotaRes = await app.request("/api/v1/media/quota", {}, env);
+    assert.equal(quotaRes.status, 200);
+    const quota = (await quotaRes.json()) as any;
+    assert.equal(quota.backend, "r2");
+    assert.equal(quota.object_count, 1);
+    assert.equal(quota.used_bytes, uploaded.size);
+
+    // Trigger LRU eviction with a small cap override
+    const evictRes = await enforceR2QuotaAndTrack(
+      env,
+      "new-obj-2",
+      "text/plain",
+      "b.txt",
+      10,
+      20
+    );
+    assert.equal(evictRes.ok, true);
+    assert.equal(evictRes.evicted, 1);
+    assert.deepEqual(deletedKeys, [uploaded.id]);
   });
 });

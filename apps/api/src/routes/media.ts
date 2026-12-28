@@ -4,7 +4,71 @@ import { type Env, newId, nowIso } from "../db.ts";
 export const mediaRouter = new Hono<{ Bindings: Env }>();
 
 const MAX_D1_BYTES = 1_800_000;
-const MAX_R2_BYTES = 25_000_000;
+const MAX_R2_BYTES = 20_000_000;
+export const R2_HARD_CAP_BYTES = 8_000_000_000; // 8 GB hard ceiling (2 GB buffer inside 10 GB free tier)
+const R2_EVICT_TARGET_BYTES = 7_500_000_000; // Evict down to 7.5 GB when cap is reached
+const R2_SENTINEL = "__r2__";
+
+export async function enforceR2QuotaAndTrack(
+  env: Env,
+  id: string,
+  mime: string,
+  name: string,
+  sizeBytes: number,
+  capOverrideBytes?: number
+): Promise<{ ok: boolean; evicted: number; usedBytes: number }> {
+  const cap = capOverrideBytes ?? R2_HARD_CAP_BYTES;
+  const target = capOverrideBytes ? Math.floor(capOverrideBytes * 0.9) : R2_EVICT_TARGET_BYTES;
+  if (sizeBytes > cap) {
+    return { ok: false, evicted: 0, usedBytes: 0 };
+  }
+
+  const sumRow = (await env.DB.prepare(
+    `SELECT COALESCE(SUM(size), 0) AS total FROM media_blobs WHERE data_base64 = ?`
+  )
+    .bind(R2_SENTINEL)
+    .first()) as { total?: number } | null;
+
+  let total = Number(sumRow?.total ?? 0);
+  let evicted = 0;
+
+  // Evict oldest R2 objects first until total + sizeBytes fits within target (or cap)
+  while (total + sizeBytes > cap && env.MEDIA) {
+    const oldest = (await env.DB.prepare(
+      `SELECT id, size FROM media_blobs WHERE data_base64 = ? AND id != ? ORDER BY created_at ASC LIMIT 20`
+    )
+      .bind(R2_SENTINEL, id)
+      .all()) as { results?: Array<{ id: string; size: number }> };
+    const rows = oldest.results ?? [];
+    if (rows.length === 0) break;
+
+    for (const r of rows) {
+      if (total + sizeBytes <= target) break;
+      try {
+        await env.MEDIA.delete(String(r.id));
+      } catch {
+        // continue cleaning tracking metadata even if object was already deleted
+      }
+      await env.DB.prepare(`DELETE FROM media_blobs WHERE id = ?`).bind(String(r.id)).run();
+      total = Math.max(0, total - Number(r.size ?? 0));
+      evicted += 1;
+    }
+    if (total + sizeBytes <= target) break;
+  }
+
+  if (total + sizeBytes > cap) {
+    return { ok: false, evicted, usedBytes: total };
+  }
+
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO media_blobs (id, mime, name, size, data_base64, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, mime, name, sizeBytes, R2_SENTINEL, nowIso())
+    .run();
+
+  return { ok: true, evicted, usedBytes: total + sizeBytes };
+}
 
 function base64ToBytes(b64: string): Uint8Array {
   const clean = b64.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
@@ -112,6 +176,13 @@ mediaRouter.post("/", async (c) => {
 
   const id = newId();
   if (c.env.MEDIA) {
+    const quota = await enforceR2QuotaAndTrack(c.env, id, mime, name, bytes.byteLength);
+    if (!quota.ok) {
+      return c.json(
+        { error: "R2 storage hard cap (8 GB) reached; refusing write to guarantee $0 billing" },
+        507
+      );
+    }
     await c.env.MEDIA.put(id, bytes, {
       httpMetadata: { contentType: mime },
       customMetadata: { name },
@@ -136,6 +207,29 @@ mediaRouter.post("/", async (c) => {
     },
     201
   );
+});
+
+mediaRouter.get("/quota", async (c) => {
+  const isR2 = Boolean(c.env.MEDIA);
+  const stats = (await c.env.DB.prepare(
+    isR2
+      ? `SELECT COALESCE(SUM(size), 0) AS total, COUNT(*) AS cnt FROM media_blobs WHERE data_base64 = ?`
+      : `SELECT COALESCE(SUM(size), 0) AS total, COUNT(*) AS cnt FROM media_blobs WHERE data_base64 != ?`
+  )
+    .bind(R2_SENTINEL)
+    .first()) as { total?: number; cnt?: number } | null;
+
+  const usedBytes = Number(stats?.total ?? 0);
+  const objectCount = Number(stats?.cnt ?? 0);
+  const capBytes = isR2 ? R2_HARD_CAP_BYTES : 4_000_000_000;
+
+  return c.json({
+    backend: isR2 ? "r2" : "d1",
+    used_bytes: usedBytes,
+    cap_bytes: capBytes,
+    remaining_bytes: Math.max(0, capBytes - usedBytes),
+    object_count: objectCount,
+  });
 });
 
 mediaRouter.post("/transcribe", async (c) => {
@@ -185,7 +279,7 @@ mediaRouter.get("/feishu/:messageId/:fileKey", async (c) => {
     )
       .bind(cacheId)
       .first()) as { mime?: string; data_base64?: string } | null;
-    if (cached?.data_base64) {
+    if (cached?.data_base64 && cached.data_base64 !== R2_SENTINEL) {
       const bytes = base64ToBytes(cached.data_base64);
       return new Response(bytes as unknown as BodyInit, {
         headers: {
@@ -221,7 +315,18 @@ mediaRouter.get("/feishu/:messageId/:fileKey", async (c) => {
   // Best-effort cache
   try {
     if (c.env.MEDIA) {
-      await c.env.MEDIA.put(cacheId, bytes, { httpMetadata: { contentType: mime } });
+      if (bytes.byteLength <= MAX_R2_BYTES) {
+        const quota = await enforceR2QuotaAndTrack(
+          c.env,
+          cacheId,
+          mime,
+          fileKey,
+          bytes.byteLength
+        );
+        if (quota.ok) {
+          await c.env.MEDIA.put(cacheId, bytes, { httpMetadata: { contentType: mime } });
+        }
+      }
     } else if (bytes.byteLength <= MAX_D1_BYTES) {
       await c.env.DB.prepare(
         `INSERT OR REPLACE INTO media_blobs (id, mime, name, size, data_base64, created_at)
@@ -260,7 +365,7 @@ mediaRouter.get("/:id", async (c) => {
   )
     .bind(id)
     .first()) as { mime?: string; name?: string; data_base64?: string } | null;
-  if (!row?.data_base64) {
+  if (!row?.data_base64 || row.data_base64 === R2_SENTINEL) {
     return c.json({ error: "Media not found" }, 404);
   }
   const bytes = base64ToBytes(row.data_base64);

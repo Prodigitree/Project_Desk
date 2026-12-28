@@ -14,3 +14,9 @@ database_id = "00000000-0000-0000-0000-000000000000"
 # In production, set DEV_ALLOW_NO_AUTH = "false" and run: npx wrangler secret put API_TOKEN
 DEV_ALLOW_NO_AUTH = "true"
 GITHUB_REPO = "Prodigitree/Project_Desk"
+
+# Optional: bind a Cloudflare R2 bucket for media storage (enforces 8 GB hard cap inside the 10 GB free tier).
+# Create with: npx wrangler r2 bucket create project-desk-media
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "project-desk-media"
