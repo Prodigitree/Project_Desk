@@ -23,7 +23,7 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.17.1" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.17.2" })
   );
 
   // Public release update proxy (no API token required)
@@ -56,10 +56,43 @@ export function createApp() {
     return next();
   };
 
-  // Bearer token auth for all /api/*, online /mcp, and /webhooks/wechat/relay routes
+  const mcpAuthMiddleware = async (
+    c: {
+      env?: Env;
+      req: {
+        header: (name: string) => string | undefined;
+        query: (name: string) => string | undefined;
+        url: string;
+      };
+      json: (data: unknown, status?: 401 | 500) => Response;
+    },
+    next: () => Promise<void>
+  ) => {
+    const token = c.env?.API_TOKEN;
+    const devAllowNoAuth = c.env?.DEV_ALLOW_NO_AUTH === "true";
+    if (!token && devAllowNoAuth) {
+      return next();
+    }
+    if (!token) {
+      return c.json({ error: "Server API_TOKEN is not configured" }, 500);
+    }
+    const authHeader = c.req.header("authorization") ?? "";
+    const queryToken = c.req.query("token") ?? "";
+    const pathname = new URL(c.req.url).pathname;
+    if (
+      authHeader === `Bearer ${token}` ||
+      queryToken === token ||
+      pathname === `/mcp/t/${token}`
+    ) {
+      return next();
+    }
+    return c.json({ error: "Unauthorized" }, 401);
+  };
+
+  // Bearer token auth for all /api/* and /webhooks/wechat/relay routes; /mcp also accepts URL token
   app.use("/api/*", authMiddleware);
-  app.use("/mcp", authMiddleware);
-  app.use("/mcp/*", authMiddleware);
+  app.use("/mcp", mcpAuthMiddleware);
+  app.use("/mcp/*", mcpAuthMiddleware);
   app.use("/webhooks/wechat/relay", authMiddleware);
 
   app.route("/api/v1/snapshot", snapshotRouter);

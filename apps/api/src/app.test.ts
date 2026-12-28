@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.17.1");
+    assert.equal(dump.version, "0.17.2");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.17.1");
+    assert.equal(exported.version, "0.17.2");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1164,5 +1164,109 @@ describe("Project Desk API integration", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("supports URL-token MCP auth and Streamable HTTP notifications for Gemini Web", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      API_TOKEN: "tok-gemini-test",
+      DEV_ALLOW_NO_AUTH: "false",
+    };
+
+    const healthRes = await app.request("/health", {}, env);
+    assert.equal(healthRes.status, 200);
+    assert.equal(((await healthRes.json()) as any).version, "0.17.2");
+
+    // Wrong tokens rejected
+    const badQuery = await app.request(
+      "/mcp?token=wrong",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      },
+      env
+    );
+    assert.equal(badQuery.status, 401);
+
+    const badPath = await app.request(
+      "/mcp/t/wrong",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      },
+      env
+    );
+    assert.equal(badPath.status, 401);
+
+    // Query token: initialize echoes protocolVersion
+    const initRes = await app.request(
+      "/mcp?token=tok-gemini-test",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-03-26" },
+        }),
+      },
+      env
+    );
+    assert.equal(initRes.status, 200);
+    const initData = (await initRes.json()) as any;
+    assert.equal(initData.result.protocolVersion, "2025-03-26");
+    assert.equal(initData.result.serverInfo.version, "0.17.2");
+
+    // Notification without id returns 202
+    const notifRes = await app.request(
+      "/mcp?token=tok-gemini-test",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+        }),
+      },
+      env
+    );
+    assert.equal(notifRes.status, 202);
+
+    // Query token: tools/call succeeds with internal Bearer forwarding
+    const callRes = await app.request(
+      "/mcp?token=tok-gemini-test",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "desk_list_groups", arguments: {} },
+        }),
+      },
+      env
+    );
+    assert.equal(callRes.status, 200);
+    const callData = (await callRes.json()) as any;
+    assert.equal(callData.result.isError, false);
+
+    // Path token: tools/list returns all online MCP tools
+    const pathListRes = await app.request(
+      "/mcp/t/tok-gemini-test",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }),
+      },
+      env
+    );
+    assert.equal(pathListRes.status, 200);
+    const pathListData = (await pathListRes.json()) as any;
+    assert.equal(pathListData.result.tools.length, 17);
   });
 });

@@ -299,17 +299,18 @@ export function createMcpRouter(appRef: {
 }) {
   const mcpRouter = new Hono<{ Bindings: Env }>();
 
-  mcpRouter.get("/", (c) =>
+  const handleGet = (c: {
+    json: (data: unknown) => Response;
+  }) =>
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.17.1",
+      version: "0.17.2",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
-    })
-  );
+    });
 
-  mcpRouter.post("/", async (c) => {
+  const handlePost = async (c: any) => {
     const rpc = (await c.req.json().catch(() => null)) as JsonRpcRequest | null;
     if (!rpc || rpc.jsonrpc !== "2.0" || !rpc.method) {
       return c.json(
@@ -321,18 +322,29 @@ export function createMcpRouter(appRef: {
     const id = rpc.id ?? null;
 
     if (rpc.method === "initialize") {
+      const protocolVersion =
+        typeof rpc.params?.protocolVersion === "string" && rpc.params.protocolVersion
+          ? rpc.params.protocolVersion
+          : "2024-11-05";
       return c.json({
         jsonrpc: "2.0",
         id,
         result: {
-          protocolVersion: "2024-11-05",
+          protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.17.1" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.17.2" },
         },
       });
     }
 
-    if (rpc.method === "notifications/initialized" || rpc.method === "ping") {
+    if (rpc.method.startsWith("notifications/")) {
+      if (rpc.id === undefined) {
+        return c.body(null, 202);
+      }
+      return c.json({ jsonrpc: "2.0", id, result: {} });
+    }
+
+    if (rpc.method === "ping") {
       return c.json({ jsonrpc: "2.0", id, result: {} });
     }
 
@@ -347,7 +359,9 @@ export function createMcpRouter(appRef: {
     if (rpc.method === "tools/call") {
       const name = String(rpc.params?.name ?? "");
       const args = (rpc.params?.arguments ?? {}) as Record<string, unknown>;
-      const authHeader = c.req.header("authorization") ?? "";
+      const urlToken = c.req.query("token") ?? c.req.param("token") ?? "";
+      const authHeader =
+        c.req.header("authorization") || (urlToken ? `Bearer ${urlToken}` : "");
 
       const callInternal = async (
         path: string,
@@ -492,7 +506,14 @@ export function createMcpRouter(appRef: {
       id,
       error: { code: -32601, message: `Method not found: ${rpc.method}` },
     });
-  });
+  };
+
+  mcpRouter.get("/", handleGet);
+  mcpRouter.get("/t/:token", handleGet);
+  mcpRouter.post("/", handlePost);
+  mcpRouter.post("/t/:token", handlePost);
+  mcpRouter.delete("/", (c) => c.body(null, 204));
+  mcpRouter.delete("/t/:token", (c) => c.body(null, 204));
 
   return mcpRouter;
 }
