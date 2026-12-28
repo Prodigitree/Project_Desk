@@ -29,7 +29,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.17.0";
+const CURRENT_VERSION = "0.17.1";
 
 type SettingsTab =
   | "appearance"

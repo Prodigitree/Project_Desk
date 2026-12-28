@@ -257,6 +257,21 @@ const MCP_TOOLS = [
         thread_id: { type: "string", default: "main" },
         linked_task_id: { type: "string" },
         max_acu_limit: { type: "number" },
+        playbook_id: { type: "string" },
+        actor: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "desk_message_devin",
+    description: "向已有的 Devin Cloud Session 发送多轮追问或补充指令（自动附带回传提示）。",
+    inputSchema: {
+      type: "object",
+      required: ["session_id", "message"],
+      properties: {
+        session_id: { type: "string" },
+        message: { type: "string" },
+        thread_id: { type: "string", default: "main" },
         actor: { type: "string" },
       },
     },
@@ -288,7 +303,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.17.0",
+      version: "0.17.1",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     })
@@ -312,7 +327,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.17.0" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.17.1" },
         },
       });
     }
@@ -434,6 +449,15 @@ export function createMcpRouter(appRef: {
           case "desk_dispatch_devin":
             res = await callInternal("/api/v1/collab/devin/session", "POST", args);
             break;
+          case "desk_message_devin": {
+            const { session_id: sid, ...msgBody } = args;
+            res = await callInternal(
+              `/api/v1/collab/devin/session/${encodeURIComponent(String(sid ?? ""))}/message`,
+              "POST",
+              msgBody
+            );
+            break;
+          }
           default:
             return c.json({
               jsonrpc: "2.0",

@@ -596,8 +596,15 @@ const DevinDispatchSchema = z.object({
   thread_id: z.string().min(1).max(120).optional().default("main"),
   linked_task_id: z.string().nullable().optional(),
   max_acu_limit: z.number().positive().optional(),
+  playbook_id: z.string().max(120).optional(),
   devin_api_key: z.string().min(1).optional(),
   devin_org_id: z.string().optional(),
+  actor: z.string().min(1).max(64).optional(),
+});
+
+const DevinMessageSchema = z.object({
+  message: z.string().min(1).max(30000),
+  thread_id: z.string().min(1).max(120).optional().default("main"),
   actor: z.string().min(1).max(64).optional(),
 });
 
@@ -623,9 +630,21 @@ collabRouter.post("/devin/session", async (c) => {
     ? `https://api.devin.ai/v3/organizations/${encodeURIComponent(orgId)}/sessions`
     : "https://api.devin.ai/v1/sessions";
 
-  const reqPayload: Record<string, unknown> = { prompt: input.prompt };
+  const collabMsgId = newId();
+  const promptWithCallback = [
+    input.prompt.trim(),
+    "",
+    "---",
+    "[Project Desk 多轮协同回传规范]",
+    "1. 如已挂载 Project Desk MCP，请先调用 `desk_get_snapshot` / `desk_list_collab` 同步上下文。",
+    `2. 本轮回复或阶段性操作完成后、进入等待下一条指令前，务必调用 \`desk_post_collab(thread_id="${input.thread_id}", sender="devin", stage="action", content="<本轮简洁结论与待确认问题>")\` 将结果回传到 Project Desk。`,
+    `3. 同时调用 \`desk_update_collab(id="${collabMsgId}", dispatch_status="review", actor="devin")\` 标记为「待验收/等待下一轮指令」（不要直接结束流程）。`,
+  ].join("\n");
+
+  const reqPayload: Record<string, unknown> = { prompt: promptWithCallback };
   if (input.title?.trim()) reqPayload.title = input.title.trim();
   if (typeof maxAcu === "number" && maxAcu > 0) reqPayload.max_acu_limit = maxAcu;
+  if (input.playbook_id?.trim()) reqPayload.playbook_id = input.playbook_id.trim();
 
   let upstreamRes: Response;
   try {
@@ -666,7 +685,7 @@ collabRouter.post("/devin/session", async (c) => {
     acus_consumed: typeof data.acus_consumed === "number" ? data.acus_consumed : null,
   };
 
-  const id = newId();
+  const id = collabMsgId;
   const now = nowIso();
   const titleLabel = input.title?.trim() || input.prompt.split(/\r?\n/)[0]?.slice(0, 50) || "Devin 任务";
   const content = [
@@ -757,4 +776,67 @@ collabRouter.get("/devin/session/:sessionId", async (c) => {
   } catch {
     return c.json({ error: "Devin API 返回了无法解析的非 JSON 响应" }, 502);
   }
+});
+
+// Follow-up message to an existing Devin session (multi-turn workflow)
+collabRouter.post("/devin/session/:sessionId/message", async (c) => {
+  const sessionId = c.req.param("sessionId").trim();
+  if (!sessionId) return c.json({ error: "Missing sessionId" }, 400);
+  const body = await c.req.json().catch(() => null);
+  const parsed = DevinMessageSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid Devin message payload", details: parsed.error.flatten() }, 400);
+  }
+  const saved = await loadDevinSettingsFromDb(c.env.DB);
+  if (!saved.apiKey) {
+    return c.json({ error: "尚未配置 Devin API Key" }, 400);
+  }
+
+  const endpoint = saved.orgId
+    ? `https://api.devin.ai/v3/organizations/${encodeURIComponent(saved.orgId)}/sessions/${encodeURIComponent(sessionId)}/messages`
+    : `https://api.devin.ai/v1/sessions/${encodeURIComponent(sessionId)}/message`;
+
+  const messageWithReminder = `${parsed.data.message.trim()}\n\n[回传提示：本轮回复完成、等待下一条指令前，请调用 Project Desk MCP 的 desk_post_collab(thread_id="${parsed.data.thread_id}", sender="devin", stage="action", content="...") 回传本轮结果]`;
+
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${saved.apiKey}`,
+    },
+    body: JSON.stringify({ message: messageWithReminder }),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    return c.json({ error: `Devin API 返回 HTTP ${res.status}：${text.slice(0, 260)}` }, 502);
+  }
+
+  const id = newId();
+  const now = nowIso();
+  const actor = parsed.data.actor ?? "human";
+  await c.env.DB.prepare(
+    `INSERT INTO collab_messages (
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, 'api', 'Devin Follow-up', '["devin"]', 'action', 'in_progress', ?, NULL, NULL, ?)`
+  )
+    .bind(
+      id,
+      parsed.data.thread_id,
+      actor,
+      `追问 Devin (${sessionId.slice(0, 8)}…)：${parsed.data.message.trim()}`,
+      now
+    )
+    .run();
+
+  await writeDualLog(c.env.DB, {
+    entityType: "collab",
+    entityId: id,
+    actor,
+    action: "devin.message",
+    summary: `向 Devin 会话追问：${parsed.data.message.trim().slice(0, 60)}`,
+    before: null,
+    after: { session_id: sessionId },
+  });
+
+  return c.json({ ok: true, session_id: sessionId });
 });

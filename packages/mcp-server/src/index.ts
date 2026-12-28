@@ -37,7 +37,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.17.0",
+  version: "0.17.1",
 });
 
 // 1. Fast Global Snapshot
@@ -464,6 +464,7 @@ server.tool(
     thread_id: z.string().optional().default("main"),
     linked_task_id: z.string().nullable().optional(),
     max_acu_limit: z.number().positive().optional(),
+    playbook_id: z.string().optional(),
     actor: z.string().optional(),
   },
   async (args) => {
@@ -474,6 +475,30 @@ server.tool(
         actor: args.actor ?? client.defaultActor,
       },
     });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_message_devin",
+  "向已有的 Devin Cloud Session 发送多轮追问或补充指令（自动附带回传提示）。",
+  {
+    session_id: z.string().min(1),
+    message: z.string().min(1),
+    thread_id: z.string().optional().default("main"),
+    actor: z.string().optional(),
+  },
+  async ({ session_id, ...body }) => {
+    const data = await client.requestJson(
+      `/api/v1/collab/devin/session/${encodeURIComponent(session_id)}/message`,
+      {
+        method: "POST",
+        body: {
+          ...body,
+          actor: body.actor ?? client.defaultActor,
+        },
+      }
+    );
     return okJson(data);
   }
 );

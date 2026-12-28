@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.17.0");
+    assert.equal(dump.version, "0.17.1");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.17.0");
+    assert.equal(exported.version, "0.17.1");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1086,9 +1086,19 @@ describe("Project Desk API integration", () => {
     );
 
     let capturedUrl = "";
+    let capturedBody: any = null;
     const origFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       capturedUrl = String(input);
+      if (init?.body) {
+        capturedBody = JSON.parse(String(init.body));
+      }
+      if (capturedUrl.endsWith("/messages")) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
       return new Response(
         JSON.stringify({
           session_id: "sess_abc_99",
@@ -1119,6 +1129,8 @@ describe("Project Desk API integration", () => {
         capturedUrl,
         "https://api.devin.ai/v3/organizations/org_demo_123/sessions"
       );
+      assert.match(String(capturedBody?.prompt ?? ""), /desk_post_collab/);
+      assert.match(String(capturedBody?.prompt ?? ""), /dispatch_status="review"/);
       const data = (await dispatchRes.json()) as any;
       assert.equal(data.ok, true);
       assert.equal(data.session.session_id, "sess_abc_99");
@@ -1129,6 +1141,26 @@ describe("Project Desk API integration", () => {
       const updatedTask = (await updatedTaskRes.json()) as any;
       assert.equal(updatedTask.task.owner_ai, "devin");
       assert.equal(updatedTask.task.status, "in_progress");
+
+      // Multi-turn follow-up message
+      const msgRes = await app.request(
+        "/api/v1/collab/devin/session/sess_abc_99/message",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            message: "Continue and verify unit tests",
+            thread_id: "main",
+          }),
+        },
+        env
+      );
+      assert.equal(msgRes.status, 200);
+      assert.equal(
+        capturedUrl,
+        "https://api.devin.ai/v3/organizations/org_demo_123/sessions/sess_abc_99/messages"
+      );
+      assert.match(String(capturedBody?.message ?? ""), /desk_post_collab/);
     } finally {
       globalThis.fetch = origFetch;
     }
