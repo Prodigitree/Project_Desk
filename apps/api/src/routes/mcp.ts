@@ -338,6 +338,10 @@ const MCP_TOOLS = [
         dispatch_status: { type: "string", enum: ["none", "pending", "in_progress", "review", "done"] },
         verdict: { type: "object" },
         linked_task_id: { type: "string" },
+        reply_to_id: {
+          type: "string",
+          description: "回复的原消息 ID（填写后自动结束原消息计时并标记为待验收）",
+        },
         actor: { type: "string" },
       },
     },
@@ -417,7 +421,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.25.8",
+      version: "0.25.9",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     });
@@ -444,7 +448,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.25.8" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.25.9" },
         },
       });
     }

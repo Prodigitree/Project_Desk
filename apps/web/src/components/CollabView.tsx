@@ -697,16 +697,17 @@ function LiveActivityCard({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [expanded, forceExpanded]);
 
-  const elapsedSec = startedAt
-    ? Math.max(
-        0,
-        Math.round(
-          ((finishedAt ? new Date(finishedAt).getTime() : nowMs) -
-            new Date(startedAt).getTime()) /
-            1000
+  const elapsedSec =
+    startedAt && (isActive || finishedAt)
+      ? Math.max(
+          0,
+          Math.round(
+            ((isActive ? nowMs : new Date(finishedAt!).getTime()) -
+              new Date(startedAt).getTime()) /
+              1000
+          )
         )
-      )
-    : null;
+      : null;
 
   const visibleEvents = expanded ? events : events.slice(-3);
   const hasMore = events.length > 3;
@@ -1637,10 +1638,23 @@ export function CollabView({
                       return (
                         <LiveActivityCard
                           isActive={isActive}
-                          phase={ov?.phase || live?.phase}
+                          phase={
+                            !isActive && (msg.dispatch_status === "review" || msg.dispatch_status === "done")
+                              ? "已回复"
+                              : !isActive && msg.dispatch_status === "failed"
+                                ? "执行失败"
+                                : ov?.phase || live?.phase
+                          }
                           actorLabel={actorLabel}
                           startedAt={live?.started_at || msg.created_at}
-                          finishedAt={isActive ? undefined : live?.finished_at}
+                          finishedAt={
+                            isActive
+                              ? undefined
+                              : live?.finished_at ||
+                                (live?.updated_at && live.updated_at !== live.started_at
+                                  ? live.updated_at
+                                  : undefined)
+                          }
                           events={
                             ov?.events ??
                             ((live?.events as Array<{
@@ -1876,10 +1890,25 @@ export function CollabView({
               {hasLive && (
                 <LiveActivityCard
                   isActive={isActive}
-                  phase={ov?.phase || live?.phase}
+                  phase={
+                    !isActive &&
+                    (inspectedMsg.dispatch_status === "review" ||
+                      inspectedMsg.dispatch_status === "done")
+                      ? "已回复"
+                      : !isActive && inspectedMsg.dispatch_status === "failed"
+                        ? "执行失败"
+                        : ov?.phase || live?.phase
+                  }
                   actorLabel={actorLabel}
                   startedAt={live?.started_at || inspectedMsg.created_at}
-                  finishedAt={isActive ? undefined : live?.finished_at}
+                  finishedAt={
+                    isActive
+                      ? undefined
+                      : live?.finished_at ||
+                        (live?.updated_at && live.updated_at !== live.started_at
+                          ? live.updated_at
+                          : undefined)
+                  }
                   events={
                     ov?.events ??
                     ((live?.events as Array<{

@@ -132,6 +132,37 @@ collabRouter.post("/", async (c) => {
     context: input.context ?? null,
   });
 
+  // If this message replies to a parent message, auto-finalize the parent timer/status
+  if (input.reply_to_id && input.reply_to_id.trim()) {
+    const parentRow = (await c.env.DB.prepare(
+      `SELECT * FROM collab_messages WHERE id = ?`
+    )
+      .bind(input.reply_to_id.trim())
+      .first()) as Record<string, unknown> | null;
+    if (parentRow) {
+      const parent = mapCollabRow(parentRow);
+      if (parent.dispatch_status === "pending" || parent.dispatch_status === "in_progress") {
+        const nextParentMeta: CollabMetadata = { ...(parent.metadata ?? {}) };
+        if (nextParentMeta.live) {
+          nextParentMeta.live = {
+            ...nextParentMeta.live,
+            finished_at: nextParentMeta.live.finished_at || now,
+            updated_at: now,
+            phase: "已回复",
+          };
+        }
+        await c.env.DB.prepare(
+          `UPDATE collab_messages SET dispatch_status = 'review', metadata_json = ? WHERE id = ?`
+        )
+          .bind(
+            Object.keys(nextParentMeta).length > 0 ? JSON.stringify(nextParentMeta) : null,
+            parent.id
+          )
+          .run();
+      }
+    }
+  }
+
   if (
     mentions.length > 0 &&
     input.source !== "api" &&
@@ -617,14 +648,26 @@ collabRouter.patch("/:id", async (c) => {
       : nextDispatch === "in_progress" || nextDispatch === "review" || nextDispatch === "done"
         ? null
         : before.dispatch_error ?? null;
-  const nextMetadata =
+  const mergedMetaObj: CollabMetadata | null =
     input.metadata !== undefined
-      ? input.metadata
-        ? JSON.stringify(input.metadata)
-        : null
+      ? (input.metadata as CollabMetadata | null)
       : before.metadata
-        ? JSON.stringify(before.metadata)
+        ? { ...before.metadata }
         : null;
+  if (
+    (nextDispatch === "review" || nextDispatch === "done" || nextDispatch === "failed") &&
+    mergedMetaObj?.live &&
+    !mergedMetaObj.live.finished_at
+  ) {
+    const doneAt = nowIso();
+    mergedMetaObj.live = {
+      ...mergedMetaObj.live,
+      finished_at: doneAt,
+      updated_at: doneAt,
+      phase: nextDispatch === "failed" ? "执行失败" : "已回复",
+    };
+  }
+  const nextMetadata = mergedMetaObj ? JSON.stringify(mergedMetaObj) : null;
   const nextLinked =
     input.linked_task_id !== undefined ? input.linked_task_id : before.linked_task_id;
   const nextStage = input.stage ?? before.stage;
@@ -1116,10 +1159,18 @@ export async function dispatchMentionsForMessage(
     return { dispatched: 0, updatedMessage: null, results };
   }
 
+  const senderLower = (message.sender || "").trim().toLowerCase();
   const matched = new Map<string, StoredAiMember>();
   for (const mention of message.mentions) {
     const member = matchMentionToMember(mention, settings.aiMembers);
-    if (member) matched.set(member.id.toLowerCase(), member);
+    if (!member) continue;
+    // Never dispatch a mention back to the sender itself (prevents self-webhook loops)
+    const isSelf =
+      member.id.trim().toLowerCase() === senderLower ||
+      member.label.trim().toLowerCase() === senderLower ||
+      (member.aliases ?? []).some((a) => a.trim().toLowerCase() === senderLower);
+    if (isSelf) continue;
+    matched.set(member.id.toLowerCase(), member);
   }
   if (matched.size === 0) {
     return { dispatched: 0, updatedMessage: null, results };

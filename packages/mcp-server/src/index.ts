@@ -40,7 +40,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.25.8",
+  version: "0.25.9",
 });
 
 // 1. Fast Global Snapshot
@@ -460,6 +460,7 @@ server.tool(
     dispatch_status: CollabDispatchStatusSchema.optional(),
     verdict: CollabVerdictSchema.nullable().optional(),
     linked_task_id: z.string().nullable().optional(),
+    reply_to_id: z.string().nullable().optional(),
     actor: z.string().optional(),
   },
   async (args) => {
