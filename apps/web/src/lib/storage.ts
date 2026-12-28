@@ -1,4 +1,4 @@
-import type { ActorProfile, AiMemberProfile, AppSettings, SnapshotResponse } from "./types";
+import type { ActorProfile, AiMemberProfile, AiRouterPool, AppSettings, SnapshotResponse } from "./types";
 
 export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
   {
@@ -9,7 +9,7 @@ export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
     enabled: true,
     runtime: "local",
     transport: "mcp_stdio",
-    autoReply: false,
+    autoReply: true,
   },
   {
     id: "codex",
@@ -19,11 +19,11 @@ export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
     enabled: true,
     runtime: "local",
     transport: "mcp_stdio",
-    autoReply: false,
+    autoReply: true,
   },
   {
     id: "devin",
-    label: "幕僚长 (Devin)",
+    label: "Devin",
     role: "架构审校",
     aliases: ["chief", "chief-of-staff", "claude"],
     enabled: true,
@@ -49,10 +49,51 @@ const DEFAULT_ACTOR_PROFILES: ActorProfile[] = [
   { id: "antigravity", label: "Antigravity", aliases: ["ag"] },
   { id: "gemini", label: "Gemini", aliases: [] },
   { id: "codex", label: "Codex", aliases: ["chatgpt", "gpt"] },
-  { id: "devin", label: "幕僚长 (Devin)", aliases: ["chief", "claude"] },
+  { id: "devin", label: "Devin", aliases: ["chief", "claude"] },
   { id: "deepseek", label: "DeepSeek", aliases: ["ds"] },
   { id: "human", label: "我自己", aliases: [] },
 ];
+
+export function migrateAiPools(
+  members: AiMemberProfile[],
+  pools: AiRouterPool[] | undefined,
+  legacyEndpoint: string,
+  legacyApiKey: string
+): { aiPools: AiRouterPool[]; aiMembers: AiMemberProfile[] } {
+  const cleanEndpoint = (legacyEndpoint || "").trim();
+  const cleanApiKey = (legacyApiKey || "").trim();
+  const hasOpenAiMembers = members.some((m) => m.transport === "openai_api");
+
+  if (Array.isArray(pools) && pools.length > 0) {
+    const firstPoolId = pools[0].id;
+    return {
+      aiPools: pools,
+      aiMembers: members.map((m) =>
+        m.transport === "openai_api" && !m.poolId ? { ...m, poolId: firstPoolId } : m
+      ),
+    };
+  }
+
+  if (cleanEndpoint || hasOpenAiMembers) {
+    const defaultPoolId = "pool-default";
+    const defaultPool: AiRouterPool = {
+      id: defaultPoolId,
+      name: "默认路由池",
+      baseUrl: cleanEndpoint,
+      apiKey: cleanApiKey,
+      models: [],
+      billing: null,
+    };
+    return {
+      aiPools: [defaultPool],
+      aiMembers: members.map((m) =>
+        m.transport === "openai_api" && !m.poolId ? { ...m, poolId: defaultPoolId } : m
+      ),
+    };
+  }
+
+  return { aiPools: [], aiMembers: members };
+}
 
 export function deriveAiMembersFromLegacy(
   legacyProfiles: readonly ActorProfile[] | undefined
@@ -136,6 +177,7 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     showHolidays: settings.showHolidays,
     defaultLeaveNote: settings.defaultLeaveNote,
     aiMembers: settings.aiMembers,
+    aiPools: settings.aiPools,
     triageModelMemberId: settings.triageModelMemberId,
     imIngestMode: settings.imIngestMode,
     imAutoDispatchMentions: settings.imAutoDispatchMentions,
@@ -163,12 +205,32 @@ export function mergeCloudSettings(
   cloud: Partial<AppSettings> | null | undefined
 ): AppSettings {
   if (!cloud || typeof cloud !== "object") return local;
-  const members =
+  const rawMembers =
     Array.isArray(cloud.aiMembers) && cloud.aiMembers.length > 0
       ? cloud.aiMembers
       : Array.isArray(cloud.actorProfiles) && cloud.actorProfiles.length > 0
         ? deriveAiMembersFromLegacy(cloud.actorProfiles)
         : local.aiMembers;
+  const resolvedEndpoint =
+    typeof cloud.collabLlmEndpoint === "string"
+      ? cloud.collabLlmEndpoint
+      : local.collabLlmEndpoint;
+  const resolvedApiKey =
+    typeof cloud.collabLlmApiKey === "string"
+      ? cloud.collabLlmApiKey
+      : local.collabLlmApiKey;
+  const incomingPools =
+    Array.isArray(cloud.aiPools) && cloud.aiPools.length > 0
+      ? cloud.aiPools
+      : local.aiPools;
+  const migrated = migrateAiPools(
+    rawMembers,
+    incomingPools,
+    resolvedEndpoint,
+    resolvedApiKey
+  );
+  const members = migrated.aiMembers;
+  const pools = migrated.aiPools;
   const profiles =
     Array.isArray(cloud.actorProfiles) && cloud.actorProfiles.length > 0
       ? cloud.actorProfiles
@@ -190,6 +252,7 @@ export function mergeCloudSettings(
         ? cloud.defaultLeaveNote
         : local.defaultLeaveNote,
     aiMembers: members,
+    aiPools: pools,
     triageModelMemberId:
       typeof cloud.triageModelMemberId === "string"
         ? cloud.triageModelMemberId
@@ -274,6 +337,7 @@ export function loadSettings(): AppSettings {
     quietHoursStart: "23:00",
     quietHoursEnd: "08:00",
     aiMembers: DEFAULT_AI_MEMBERS,
+    aiPools: [],
     triageModelMemberId: "",
     imIngestMode: "triage_confirm",
     imAutoDispatchMentions: true,
@@ -298,10 +362,18 @@ export function loadSettings(): AppSettings {
       return defaults;
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    const members =
+    const rawMembers =
       Array.isArray(parsed.aiMembers) && parsed.aiMembers.length > 0
         ? parsed.aiMembers
         : deriveAiMembersFromLegacy(parsed.actorProfiles);
+    const migrated = migrateAiPools(
+      rawMembers,
+      parsed.aiPools,
+      parsed.collabLlmEndpoint || "",
+      parsed.collabLlmApiKey || ""
+    );
+    const members = migrated.aiMembers;
+    const pools = migrated.aiPools;
     const profiles =
       Array.isArray(parsed.actorProfiles) && parsed.actorProfiles.length > 0
         ? parsed.actorProfiles
@@ -314,6 +386,7 @@ export function loadSettings(): AppSettings {
       weekStartsOn: parsed.weekStartsOn === 0 ? 0 : 1,
       timeZone: parsed.timeZone || "Asia/Shanghai",
       aiMembers: members,
+      aiPools: pools,
       triageModelMemberId: parsed.triageModelMemberId || "",
       imIngestMode:
         parsed.imIngestMode === "chat_only" ||

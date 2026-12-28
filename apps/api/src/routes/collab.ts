@@ -160,6 +160,7 @@ const ReviewRequestSchema = z.object({
 const ModelsRequestSchema = z.object({
   llm_endpoint: z.string().url().optional(),
   llm_api_key: z.string().min(1).optional(),
+  pool_id: z.string().min(1).max(80).optional(),
 });
 
 function resolveApiBaseUrl(endpoint: string): string {
@@ -226,6 +227,29 @@ function extractModelPricing(item: Record<string, unknown>): {
   return null;
 }
 
+function extractModelReasoning(item: Record<string, unknown>): {
+  mandatory: boolean;
+  supported_efforts?: string[] | null;
+  default_effort: string | null;
+  default_enabled: boolean | null;
+} | null {
+  const r = item.reasoning;
+  if (!r || typeof r !== "object") return null;
+  const obj = r as Record<string, unknown>;
+  const supportedEfforts = Array.isArray(obj.supported_efforts)
+    ? obj.supported_efforts.map((e) => String(e).trim()).filter(Boolean)
+    : obj.supported_efforts === null
+      ? null
+      : undefined;
+  return {
+    mandatory: Boolean(obj.mandatory),
+    supported_efforts: supportedEfforts,
+    default_effort: typeof obj.default_effort === "string" ? obj.default_effort : null,
+    default_enabled:
+      typeof obj.default_enabled === "boolean" ? obj.default_enabled : null,
+  };
+}
+
 // Fetch available models (and optional billing/balance) from an OpenAI-compatible router.
 // API keys are used strictly in-memory for the outbound request and NEVER logged or echoed.
 collabRouter.post("/models", async (c) => {
@@ -234,9 +258,19 @@ collabRouter.post("/models", async (c) => {
   if (!parsed.success) {
     return c.json({ error: "Invalid models request", details: parsed.error.flatten() }, 400);
   }
-  const saved = await loadLlmSettingsFromDb(c.env.DB);
-  const endpoint = (parsed.data.llm_endpoint ?? "").trim() || saved.endpoint;
-  const apiKey = (parsed.data.llm_api_key ?? "").trim() || saved.apiKey;
+  const appSettings = await loadAppSettingsFromDb(c.env.DB);
+  const poolId = (parsed.data.pool_id ?? "").trim().toLowerCase();
+  const matchedPool = poolId
+    ? appSettings.aiPools.find((p) => p.id?.trim().toLowerCase() === poolId)
+    : undefined;
+  const endpoint =
+    (parsed.data.llm_endpoint ?? "").trim() ||
+    (matchedPool?.baseUrl ?? "").trim() ||
+    appSettings.collabLlmEndpoint;
+  const apiKey =
+    (parsed.data.llm_api_key ?? "").trim() ||
+    (matchedPool?.apiKey ?? "").trim() ||
+    appSettings.collabLlmApiKey;
 
   if (!endpoint || !apiKey) {
     return c.json({ error: "请先填写 API Base URL 和 API Key" }, 400);
@@ -285,8 +319,10 @@ collabRouter.post("/models", async (c) => {
       if (!id) return null;
       return {
         id,
+        name: typeof item.name === "string" ? item.name.trim() : undefined,
         owned_by: typeof item.owned_by === "string" ? item.owned_by : undefined,
         pricing: extractModelPricing(item),
+        reasoning: extractModelReasoning(item),
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -921,6 +957,13 @@ collabRouter.post("/devin/session/:sessionId/message", async (c) => {
 // v0.19.0 Unified Cloud AI Auto-Dispatch, Retry, and Inbox Triage Endpoints
 // =========================================================================
 
+export interface StoredAiPool {
+  id: string;
+  name?: string;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
 export interface StoredAiMember {
   id: string;
   label: string;
@@ -930,7 +973,10 @@ export interface StoredAiMember {
   runtime?: "local" | "cloud";
   transport?: "mcp_stdio" | "mcp_remote" | "openai_api" | "bot_webhook";
   autoReply?: boolean;
+  poolId?: string;
   modelId?: string;
+  reasoningEffort?: string;
+  customLabel?: boolean;
   endpoint?: string;
   apiKey?: string;
   webhookUrl?: string;
@@ -939,6 +985,7 @@ export interface StoredAiMember {
 
 export interface StoredAppSettings {
   aiMembers: StoredAiMember[];
+  aiPools: StoredAiPool[];
   triageModelMemberId: string;
   imIngestMode: "chat_only" | "triage_confirm" | "triage_auto";
   imAutoDispatchMentions: boolean;
@@ -947,11 +994,46 @@ export interface StoredAppSettings {
   collabLlmModel: string;
 }
 
+function buildReasoningRequestFields(effort?: string): Record<string, unknown> {
+  const clean = (effort ?? "").trim().toLowerCase();
+  if (!clean || clean === "default") return {};
+  if (clean === "none") {
+    return { reasoning: { effort: "none", enabled: false } };
+  }
+  if (["minimal", "low", "medium", "high", "xhigh", "max"].includes(clean)) {
+    return { reasoning: { effort: clean } };
+  }
+  return {};
+}
+
+function resolveMemberOpenAiConfig(
+  member: StoredAiMember,
+  settings: StoredAppSettings
+): { endpoint: string; apiKey: string; model: string; reasoningEffort: string } {
+  const poolId = (member.poolId ?? "").trim().toLowerCase();
+  const pool = poolId
+    ? settings.aiPools.find((p) => p.id?.trim().toLowerCase() === poolId)
+    : undefined;
+  return {
+    endpoint:
+      (member.endpoint ?? "").trim() ||
+      (pool?.baseUrl ?? "").trim() ||
+      settings.collabLlmEndpoint,
+    apiKey:
+      (member.apiKey ?? "").trim() ||
+      (pool?.apiKey ?? "").trim() ||
+      settings.collabLlmApiKey,
+    model: (member.modelId ?? "").trim() || settings.collabLlmModel,
+    reasoningEffort: (member.reasoningEffort ?? "").trim(),
+  };
+}
+
 export async function loadAppSettingsFromDb(
   db: Env["DB"]
 ): Promise<StoredAppSettings> {
   const defaults: StoredAppSettings = {
     aiMembers: [],
+    aiPools: [],
     triageModelMemberId: "",
     imIngestMode: "triage_confirm",
     imAutoDispatchMentions: true,
@@ -968,6 +1050,9 @@ export async function loadAppSettingsFromDb(
     return {
       aiMembers: Array.isArray(parsed.aiMembers)
         ? (parsed.aiMembers as StoredAiMember[])
+        : [],
+      aiPools: Array.isArray(parsed.aiPools)
+        ? (parsed.aiPools as StoredAiPool[])
         : [],
       triageModelMemberId:
         typeof parsed.triageModelMemberId === "string"
@@ -1131,9 +1216,10 @@ export async function dispatchMentionsForMessage(
         results.push({ member_id: member.id, status: "failed", error: errMsg });
       }
     } else if (member.transport === "openai_api") {
-      const endpoint = (member.endpoint ?? "").trim() || settings.collabLlmEndpoint;
-      const apiKey = (member.apiKey ?? "").trim() || settings.collabLlmApiKey;
-      const model = (member.modelId ?? "").trim() || settings.collabLlmModel;
+      const { endpoint, apiKey, model, reasoningEffort } = resolveMemberOpenAiConfig(
+        member,
+        settings
+      );
       if (!endpoint || !apiKey || !model) {
         const errMsg = "尚未配置模型 API Base URL / Key / Model";
         meta.dispatch![member.id] = {
@@ -1167,6 +1253,7 @@ export async function dispatchMentionsForMessage(
               },
             ],
             temperature: 0.3,
+            ...buildReasoningRequestFields(reasoningEffort),
           }),
         });
         const text = await res.text();
@@ -1287,6 +1374,7 @@ function resolveTriageLlm(settings: StoredAppSettings): {
   endpoint: string;
   apiKey: string;
   model: string;
+  reasoningEffort: string;
 } | null {
   const targetId = settings.triageModelMemberId.trim().toLowerCase();
   if (targetId) {
@@ -1294,16 +1382,15 @@ function resolveTriageLlm(settings: StoredAppSettings): {
       (m) => m.id?.toLowerCase() === targetId && m.transport === "openai_api"
     );
     if (member) {
-      const endpoint = (member.endpoint ?? "").trim() || settings.collabLlmEndpoint;
-      const apiKey = (member.apiKey ?? "").trim() || settings.collabLlmApiKey;
-      const model = (member.modelId ?? "").trim() || settings.collabLlmModel;
-      if (endpoint && apiKey && model) return { endpoint, apiKey, model };
+      const cfg = resolveMemberOpenAiConfig(member, settings);
+      if (cfg.endpoint && cfg.apiKey && cfg.model) return cfg;
     }
     if (settings.collabLlmEndpoint && settings.collabLlmApiKey) {
       return {
         endpoint: settings.collabLlmEndpoint,
         apiKey: settings.collabLlmApiKey,
         model: settings.triageModelMemberId.trim(),
+        reasoningEffort: "",
       };
     }
   }
@@ -1316,6 +1403,7 @@ function resolveTriageLlm(settings: StoredAppSettings): {
       endpoint: settings.collabLlmEndpoint,
       apiKey: settings.collabLlmApiKey,
       model: settings.collabLlmModel,
+      reasoningEffort: "",
     };
   }
   return null;
@@ -1373,6 +1461,7 @@ ${membersText || "无"}`;
           { role: "user", content: message.content },
         ],
         temperature: 0.1,
+        ...buildReasoningRequestFields(llm.reasoningEffort),
       }),
     });
     const text = await res.text();
@@ -1801,12 +1890,10 @@ collabRouter.post("/stream", async (c) => {
           return;
         }
 
-        const endpoint =
-          (streamMember.endpoint ?? "").trim() || settings.collabLlmEndpoint;
-        const apiKey =
-          (streamMember.apiKey ?? "").trim() || settings.collabLlmApiKey;
-        const model =
-          (streamMember.modelId ?? "").trim() || settings.collabLlmModel;
+        const { endpoint, apiKey, model, reasoningEffort } = resolveMemberOpenAiConfig(
+          streamMember,
+          settings
+        );
 
         if (!endpoint || !apiKey || !model) {
           const errMsg = "尚未配置模型 API Base URL / Key / Model";
@@ -1873,6 +1960,7 @@ collabRouter.post("/stream", async (c) => {
               { role: "user", content: input.content },
             ],
             temperature: 0.3,
+            ...buildReasoningRequestFields(reasoningEffort),
           }),
         });
 

@@ -76,10 +76,28 @@ export interface LlmModelPricing {
   unit?: string;
 }
 
+export interface LlmModelReasoningInfo {
+  mandatory?: boolean;
+  supported_efforts?: string[] | null;
+  default_effort?: string | null;
+  default_enabled?: boolean | null;
+}
+
 export interface LlmModelInfo {
   id: string;
+  name?: string;
   owned_by?: string;
   pricing?: LlmModelPricing | null;
+  reasoning?: LlmModelReasoningInfo | null;
+}
+
+export interface AiRouterPool {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  models?: LlmModelInfo[];
+  billing?: LlmBillingInfo | null;
 }
 
 export interface LlmBillingInfo {
@@ -110,7 +128,11 @@ export interface AiMemberProfile {
   runtime: AiRuntime;
   transport: AiTransport;
   autoReply: boolean;
+  poolId?: string;
   modelId?: string;
+  reasoningEffort?: string;
+  customLabel?: boolean;
+  availableModels?: LlmModelInfo[];
   endpoint?: string;
   apiKey?: string;
   webhookUrl?: string;
@@ -146,8 +168,9 @@ export interface AppSettings {
   timeZone: string; // 默认 Asia/Shanghai
   showHolidays: boolean;
   defaultLeaveNote: string;
-  // 统一 AI 成员名册（v0.19.0 单一事实源）
+  // 统一 AI 成员名册与命名路由池（单一点事实源）
   aiMembers: AiMemberProfile[];
+  aiPools: AiRouterPool[];
   triageModelMemberId: string;
   imIngestMode: "chat_only" | "triage_confirm" | "triage_auto";
   imAutoDispatchMentions: boolean;

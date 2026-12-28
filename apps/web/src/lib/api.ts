@@ -411,7 +411,11 @@ export function createApiClient(settings: AppSettings) {
         body: input,
       }),
 
-    fetchLlmModels: (input?: { llm_endpoint?: string; llm_api_key?: string }) =>
+    fetchLlmModels: (input?: {
+      llm_endpoint?: string;
+      llm_api_key?: string;
+      pool_id?: string;
+    }) =>
       reqJson<{
         ok: boolean;
         models: LlmModelInfo[];

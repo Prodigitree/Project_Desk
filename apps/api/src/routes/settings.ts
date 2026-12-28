@@ -105,6 +105,37 @@ settingsRouter.put("/", async (c) => {
         return member;
       });
     }
+
+    // Preserve nested apiKey inside aiPools[*] matched by id
+    if (Array.isArray(parsed.data.settings.aiPools) && Array.isArray(existing.aiPools)) {
+      const prevPoolById = new Map<string, Record<string, unknown>>();
+      for (const item of existing.aiPools) {
+        if (item && typeof item === "object" && typeof (item as Record<string, unknown>).id === "string") {
+          prevPoolById.set(
+            String((item as Record<string, unknown>).id).trim().toLowerCase(),
+            item as Record<string, unknown>
+          );
+        }
+      }
+      merged.aiPools = parsed.data.settings.aiPools.map((raw) => {
+        if (!raw || typeof raw !== "object") return raw;
+        const pool = { ...(raw as Record<string, unknown>) };
+        const id = typeof pool.id === "string" ? pool.id.trim().toLowerCase() : "";
+        const prev = id ? prevPoolById.get(id) : undefined;
+        if (!prev) return pool;
+        const incomingVal = pool.apiKey;
+        const prevVal = prev.apiKey;
+        const incomingEmpty =
+          incomingVal === undefined ||
+          incomingVal === null ||
+          (typeof incomingVal === "string" && incomingVal.trim() === "");
+        const hasPrev = typeof prevVal === "string" && prevVal.trim() !== "";
+        if (incomingEmpty && hasPrev) {
+          pool.apiKey = prevVal;
+        }
+        return pool;
+      });
+    }
   }
 
   const now = nowIso();

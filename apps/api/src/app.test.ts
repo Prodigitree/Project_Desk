@@ -387,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.22.0");
+    assert.equal(dump.version, "0.23.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -695,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.22.0");
+    assert.equal(exported.version, "0.23.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1181,7 +1181,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.22.0");
+    assert.equal(((await healthRes.json()) as any).version, "0.23.0");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1224,7 +1224,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.22.0");
+    assert.equal(initData.result.serverInfo.version, "0.23.0");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1817,6 +1817,116 @@ describe("Project Desk API integration", () => {
       assert.equal(listData.messages[0].dispatch_status, "review");
       assert.equal(listData.messages[1].content, "你好，世界！");
       assert.equal(listData.messages[1].reply_to_id, listData.messages[0].id);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("preserves aiPools[*].apiKey on blank save and extracts reasoning metadata from /models", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const saveRes = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            aiPools: [
+              {
+                id: "pool-demo",
+                name: "Demo Pool",
+                baseUrl: "https://router.example/v1",
+                apiKey: "pool-secret-key",
+              },
+            ],
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(saveRes.status, 200);
+
+    const keepRes = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            aiPools: [
+              {
+                id: "pool-demo",
+                name: "Demo Pool",
+                baseUrl: "https://router.example/v1",
+                apiKey: "",
+              },
+            ],
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(keepRes.status, 200);
+    const keepData = (await keepRes.json()) as any;
+    assert.equal(keepData.settings.aiPools[0].apiKey, "pool-secret-key");
+
+    const origFetch = globalThis.fetch;
+    let capturedAuth = "";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      capturedAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+      if (url.endsWith("/models")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "demo-reasoner",
+                name: "Demo Reasoner",
+                reasoning: {
+                  mandatory: true,
+                  supported_efforts: ["low", "medium", "high"],
+                  default_effort: "high",
+                  default_enabled: true,
+                },
+              },
+              {
+                id: "demo-plain",
+                name: "Demo Plain",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const modelsRes = await app.request(
+        "/api/v1/collab/models",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pool_id: "pool-demo" }),
+        },
+        env
+      );
+      assert.equal(modelsRes.status, 200);
+      assert.equal(capturedAuth, "Bearer pool-secret-key");
+      const modelsData = (await modelsRes.json()) as any;
+      assert.equal(modelsData.models.length, 2);
+      assert.deepEqual(modelsData.models[0].reasoning, {
+        mandatory: true,
+        supported_efforts: ["low", "medium", "high"],
+        default_effort: "high",
+        default_enabled: true,
+      });
+      assert.equal(modelsData.models[1].reasoning, null);
     } finally {
       globalThis.fetch = origFetch;
     }
