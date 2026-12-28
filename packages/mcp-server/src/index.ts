@@ -37,7 +37,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.15.0",
+  version: "0.16.0",
 });
 
 // 1. Fast Global Snapshot
@@ -65,7 +65,7 @@ server.tool(
 // 2. Project Groups
 server.tool(
   "desk_list_groups",
-  "列出全部项目组（如 Wanyou、Daily）。",
+  "列出全部项目组（如 Work、Daily）。",
   {
     include_archived: z.boolean().optional().default(false),
   },
@@ -77,7 +77,7 @@ server.tool(
 
 server.tool(
   "desk_create_group",
-  "创建新的项目组（如 Wanyou、Daily）。",
+  "创建新的项目组（如 Work、Daily）。",
   {
     name: z.string().min(1).max(80).describe("项目组名称，中英或拼音均可"),
     description: z.string().max(500).optional(),
@@ -427,6 +427,28 @@ server.tool(
         source: args.source ?? "mcp",
         sender: args.sender ?? args.actor ?? client.defaultActor,
         actor: args.actor ?? client.defaultActor,
+      },
+    });
+    return okJson(data);
+  }
+);
+
+server.tool(
+  "desk_update_collab",
+  "更新协作讨论室消息的派单状态（如接单、推进中、待验收、已完成）或关联任务 ID。",
+  {
+    id: z.string().min(1),
+    dispatch_status: CollabDispatchStatusSchema.optional(),
+    linked_task_id: z.string().nullable().optional(),
+    stage: CollabStageSchema.optional(),
+    actor: z.string().optional(),
+  },
+  async ({ id, ...patch }) => {
+    const data = await client.requestJson(`/api/v1/collab/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: {
+        ...patch,
+        actor: patch.actor ?? client.defaultActor,
       },
     });
     return okJson(data);

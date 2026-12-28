@@ -29,7 +29,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.15.0";
+const CURRENT_VERSION = "0.16.0";
 
 type SettingsTab =
   | "appearance"
@@ -374,6 +374,7 @@ export function SettingsModal({
                     value={draft.defaultView}
                     onChange={(v) => setDraft({ ...draft, defaultView: v as ViewKey })}
                     options={[
+                      { value: "tower", label: "控制塔" },
                       { value: "table", label: "任务表" },
                       { value: "collab", label: "协作讨论" },
                       { value: "projects", label: "项目与记忆" },
@@ -868,7 +869,7 @@ export function SettingsModal({
                   <input
                     value={draft.apiUrl}
                     onChange={(e) => setDraft({ ...draft, apiUrl: e.target.value })}
-                    placeholder="https://project-desk-api.prodigitree.workers.dev"
+                    placeholder="https://desk.prodigitree.cc"
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2 font-mono text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>

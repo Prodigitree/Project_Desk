@@ -107,12 +107,12 @@ describe("Project Desk API integration", () => {
 
     // 1. Create groups
     const g1Res = await jsonPost("/api/v1/groups", {
-      name: "Wanyou",
+      name: "Work",
       description: "Work projects",
       actor: "human",
     });
     assert.equal(g1Res.status, 201);
-    const { group: wanyou } = (await g1Res.json()) as any;
+    const { group: workGroup } = (await g1Res.json()) as any;
 
     const g2Res = await jsonPost("/api/v1/groups", {
       name: "Daily",
@@ -123,7 +123,7 @@ describe("Project Desk API integration", () => {
 
     // 2. Create project with brief + decision
     const pRes = await jsonPost("/api/v1/projects", {
-      group_id: wanyou.id,
+      group_id: workGroup.id,
       name: "Project Desk",
       brief: "Human + Multi-AI collaborative sync hub",
       actor: "gemini",
@@ -142,7 +142,7 @@ describe("Project Desk API integration", () => {
 
     // 3. Create task with reminder and update status to done -> verify dual logs
     const tRes = await jsonPost("/api/v1/tasks", {
-      group_id: wanyou.id,
+      group_id: workGroup.id,
       project_id: project.id,
       title: "Implement MCP server",
       status: "in_progress",
@@ -221,7 +221,7 @@ describe("Project Desk API integration", () => {
 
     // 8. Snapshot JSON & Markdown
     const snapJson = (await (
-      await req("/api/v1/snapshot?group_id=" + wanyou.id + "&include_done=true&start=2026-12-29&days=5")
+      await req("/api/v1/snapshot?group_id=" + workGroup.id + "&include_done=true&start=2026-12-29&days=5")
     ).json()) as any;
     assert.equal(snapJson.groups.length, 1);
     assert.equal(snapJson.projects.length, 1);
@@ -340,7 +340,7 @@ describe("Project Desk API integration", () => {
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: "Wanyou" }),
+        body: JSON.stringify({ name: "Work" }),
       },
       env
     );
@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.15.0");
+    assert.equal(dump.version, "0.16.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -491,7 +491,7 @@ describe("Project Desk API integration", () => {
       API_TOKEN: "relay-secret",
       DEV_ALLOW_NO_AUTH: "false",
       FEISHU_VERIFICATION_TOKEN: "feishu-tok",
-      FEISHU_DEFAULT_GROUP: "Wanyou",
+      FEISHU_DEFAULT_GROUP: "Work",
       WECHAT_DEFAULT_GROUP: "Daily",
     };
 
@@ -500,10 +500,10 @@ describe("Project Desk API integration", () => {
       "content-type": "application/json",
     };
 
-    // Seed Wanyou & Daily groups
+    // Seed Work & Daily groups
     await app.request(
       "/api/v1/groups",
-      { method: "POST", headers: adminHeaders, body: JSON.stringify({ name: "Wanyou" }) },
+      { method: "POST", headers: adminHeaders, body: JSON.stringify({ name: "Work" }) },
       env
     );
     await app.request(
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.15.0");
+    assert.equal(exported.version, "0.16.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1014,5 +1014,29 @@ describe("Project Desk API integration", () => {
     assert.equal(patchRes.status, 200);
     const patched = (await patchRes.json()) as any;
     assert.equal(patched.message.dispatch_status, "in_progress");
+
+    // 5. Online MCP desk_update_collab updates dispatch_status to done
+    const mcpRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "tools/call",
+          params: {
+            name: "desk_update_collab",
+            arguments: { id: message.id, dispatch_status: "done", actor: "codex" },
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(mcpRes.status, 200);
+    const mcpBody = (await mcpRes.json()) as any;
+    assert.equal(mcpBody.result.isError, false);
+    const mcpParsed = JSON.parse(mcpBody.result.content[0].text) as any;
+    assert.equal(mcpParsed.message.dispatch_status, "done");
   });
 });

@@ -230,6 +230,21 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "desk_update_collab",
+    description: "更新协作讨论室消息的派单状态（如接单、推进中、待验收、已完成）或关联任务 ID。",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string" },
+        dispatch_status: { type: "string", enum: ["none", "pending", "in_progress", "review", "done"] },
+        linked_task_id: { type: "string" },
+        stage: { type: "string", enum: ["proposal", "review", "action", "note"] },
+        actor: { type: "string" },
+      },
+    },
+  },
 ] as const;
 
 function buildQs(params: Record<string, unknown>, keys: string[]): string {
@@ -257,7 +272,7 @@ export function createMcpRouter(appRef: {
     c.json({
       ok: true,
       name: "project-desk-online-mcp",
-      version: "0.15.0",
+      version: "0.16.0",
       protocol: "streamable-http-jsonrpc",
       tools_count: MCP_TOOLS.length,
     })
@@ -281,7 +296,7 @@ export function createMcpRouter(appRef: {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "project-desk-online-mcp", version: "0.15.0" },
+          serverInfo: { name: "project-desk-online-mcp", version: "0.16.0" },
         },
       });
     }
@@ -391,6 +406,15 @@ export function createMcpRouter(appRef: {
           case "desk_post_collab":
             res = await callInternal("/api/v1/collab", "POST", { source: "mcp", ...args });
             break;
+          case "desk_update_collab": {
+            const { id: msgId, ...patch } = args;
+            res = await callInternal(
+              `/api/v1/collab/${encodeURIComponent(String(msgId ?? ""))}`,
+              "PATCH",
+              patch
+            );
+            break;
+          }
           default:
             return c.json({
               jsonrpc: "2.0",

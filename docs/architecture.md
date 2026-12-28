@@ -20,7 +20,7 @@
 ### 2.1 三级层级结构
 
 ```text
-项目组 (Project Group)  ── 如 Wanyou、Daily（自由创建，支持视图层一键筛选）
+项目组 (Project Group)  ── 如 Work、Daily（自由创建，支持视图层一键筛选）
   └── 项目 (Project)    ── 自带「项目简报 (Brief)」与「已定决策表 (Decision Log)」
         └── 任务 (Task) ── 完整 To-Do 属性 + 主责 AI + 状态 + 一句话下一步/卡点
 ```

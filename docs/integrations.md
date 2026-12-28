@@ -20,7 +20,8 @@
 1. 在飞书开放平台创建一个**自建应用 / 机器人**，开通权限：`im:message`、`im:message:readonly`。
 2. 在「事件与回调」里填入回调地址：
    ```text
-   https://project-desk-api.prodigitree.workers.dev/webhooks/feishu
+   https://desk.prodigitree.cc/webhooks/feishu
+   # 或备用源站：https://project-desk-api.prodigitree.workers.dev/webhooks/feishu
    ```
    - 接口已内置 `url_verification` 握手与 `webhook_dedup` 幂等去重。
 3. 订阅事件：`im.message.receive_v1`。
@@ -41,7 +42,8 @@
 
 1. 在企业微信后台启用 **微信客服**，在「接收消息设置」填入回调地址：
    ```text
-   https://project-desk-api.prodigitree.workers.dev/webhooks/wechat/kf
+   https://desk.prodigitree.cc/webhooks/wechat/kf
+   # 或备用源站：https://project-desk-api.prodigitree.workers.dev/webhooks/wechat/kf
    ```
 2. 在本地 `apps/api` 目录写入 Cloudflare Secrets：
    ```powershell
@@ -57,7 +59,7 @@
    - 以 `inbox`（收集箱）任务写入 `Daily` 项目组，全文折叠在 `detail_notes`。
 
 ### 方式 B：微信中转直通接口（立即可用，免企业微信资质）
-- **Endpoint**：`POST https://project-desk-api.prodigitree.workers.dev/webhooks/wechat/relay`
+- **Endpoint**：`POST https://desk.prodigitree.cc/webhooks/wechat/relay`（备用源站 `https://project-desk-api.prodigitree.workers.dev/webhooks/wechat/relay`）
 - **鉴权**：`Authorization: Bearer <API_TOKEN>`
 - **请求体**（任选 `xml` / `raw_text` / `messages`）：
   ```json
