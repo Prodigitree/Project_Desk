@@ -121,6 +121,13 @@ export type AiTransport = "mcp_stdio" | "mcp_remote" | "openai_api" | "bot_webho
 
 export type OnlineStatus = "online" | "offline" | "unconfigured";
 
+export interface CollabPingDetail {
+  configured: boolean;
+  status: OnlineStatus;
+  latency_ms?: number;
+  reason: string;
+}
+
 export interface CollabPingResponse {
   ok: boolean;
   checked_at: string;
@@ -129,6 +136,14 @@ export interface CollabPingResponse {
   channels: {
     feishu: OnlineStatus;
     wechat: OnlineStatus;
+  };
+  details?: {
+    members: Record<string, CollabPingDetail>;
+    pools: Record<string, CollabPingDetail>;
+    channels: {
+      feishu: CollabPingDetail;
+      wechat: CollabPingDetail;
+    };
   };
 }
 

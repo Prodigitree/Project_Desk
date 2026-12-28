@@ -38,11 +38,11 @@ import {
   clearCachedSnapshot,
   syncActorProfilesFromMembers,
 } from "../lib/storage";
-import { COMMON_TIMEZONES } from "../lib/time";
+import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.3";
+const CURRENT_VERSION = "0.25.4";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -1308,7 +1308,7 @@ export function SettingsModal({
         )}
 
         {tab === "ai" && (
-          <div className="mx-auto max-w-3xl space-y-5">
+          <div className="mx-auto max-w-4xl space-y-5">
             {/* Header & 2 Orthogonal Sub-tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -1321,7 +1321,7 @@ export function SettingsModal({
                   title="探测在线状态"
                 >
                   <RefreshCw className={`h-3 w-3 ${pinging ? "animate-spin" : ""}`} />
-                  {pinging ? "检测中…" : "检测在线状态"}
+                  {pinging ? "检测中…" : "一键全部 Ping"}
                 </button>
               </div>
               <div className="flex items-center gap-1 rounded-xl border border-desk-border bg-desk-surfaceMuted p-1">
@@ -1351,6 +1351,195 @@ export function SettingsModal({
                 })}
               </div>
             </div>
+
+            {/* AI & Channels Health-Check Summary Card */}
+            {(() => {
+              const items: Array<{
+                key: string;
+                name: string;
+                kind: string;
+                configured: boolean;
+                status: OnlineStatus;
+                latencyMs?: number;
+                reason: string;
+              }> = [];
+
+              for (const m of draft.aiMembers.filter((x) => x.enabled !== false)) {
+                const d = pingResult?.details?.members?.[m.id];
+                const localConfigured =
+                  m.transport === "openai_api"
+                    ? Boolean(
+                        m.poolId &&
+                          draft.aiPools.some(
+                            (p) => p.id === m.poolId && p.baseUrl.trim() && p.apiKey.trim()
+                          )
+                      )
+                    : m.transport === "bot_webhook"
+                      ? Boolean((m.webhookUrl ?? "").trim())
+                      : true;
+                const status: OnlineStatus =
+                  d?.status ?? pingResult?.members?.[m.id] ?? (localConfigured ? "offline" : "unconfigured");
+                items.push({
+                  key: `m-${m.id}`,
+                  name: m.label || m.id,
+                  kind:
+                    m.transport === "openai_api"
+                      ? "路由模型"
+                      : m.transport === "bot_webhook"
+                        ? "Webhook"
+                        : m.transport === "mcp_remote"
+                          ? "远程 MCP"
+                          : "本地 CLI",
+                  configured: d?.configured ?? localConfigured,
+                  status,
+                  latencyMs: d?.latency_ms,
+                  reason:
+                    d?.reason ||
+                    (localConfigured ? "待探测（点击一键 Ping）" : "缺少必填配置"),
+                });
+              }
+
+              for (const pool of draft.aiPools) {
+                const d = pingResult?.details?.pools?.[pool.id];
+                const localConfigured = Boolean(pool.baseUrl.trim() && pool.apiKey.trim());
+                const status: OnlineStatus =
+                  d?.status ?? pingResult?.pools?.[pool.id] ?? (localConfigured ? "offline" : "unconfigured");
+                items.push({
+                  key: `p-${pool.id}`,
+                  name: pool.name || "未命名路由池",
+                  kind: "路由池",
+                  configured: d?.configured ?? localConfigured,
+                  status,
+                  latencyMs: d?.latency_ms,
+                  reason:
+                    d?.reason ||
+                    (localConfigured ? "待探测" : "未填写接口地址或 API Key"),
+                });
+              }
+
+              const feishuD = pingResult?.details?.channels?.feishu;
+              items.push({
+                key: "ch-feishu",
+                name: "飞书机器人",
+                kind: "消息入口",
+                configured: feishuD?.configured ?? feishuConfigured,
+                status:
+                  feishuD?.status ??
+                  pingResult?.channels?.feishu ??
+                  (feishuConfigured ? "offline" : "unconfigured"),
+                latencyMs: feishuD?.latency_ms,
+                reason:
+                  feishuD?.reason ||
+                  (feishuConfigured ? "待探测" : "未配置 App ID / Secret"),
+              });
+
+              const wechatD = pingResult?.details?.channels?.wechat;
+              items.push({
+                key: "ch-wechat",
+                name: "微信 ClawBot",
+                kind: "消息入口",
+                configured: wechatD?.configured ?? true,
+                status: wechatD?.status ?? pingResult?.channels?.wechat ?? "offline",
+                latencyMs: wechatD?.latency_ms,
+                reason: wechatD?.reason || "待探测",
+              });
+
+              const configuredCount = items.filter((i) => i.configured).length;
+              const onlineCount = items.filter((i) => i.status === "online").length;
+              const unconfiguredCount = items.length - configuredCount;
+
+              return (
+                <div className={`${CARD_CLS} space-y-3`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-desk-ink">连接体检</span>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        已配置 {configuredCount}/{items.length}
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                        在线 {onlineCount}
+                      </span>
+                      {unconfiguredCount > 0 && (
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                          未配置 {unconfiguredCount}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {pingResult?.checked_at && (
+                        <span className="text-[11px] text-desk-muted tabular-nums">
+                          上次检测 {formatDateTimeInTz(pingResult.checked_at, draft.timeZone)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pinging}
+                        onClick={() => void runOnlinePing()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-desk-accent px-2.5 py-1 text-[11px] font-semibold text-desk-accentFg hover:opacity-90 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${pinging ? "animate-spin" : ""}`} />
+                        {pinging ? "检测中…" : "一键 Ping"}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {items.map((item) => (
+                      <div
+                        key={item.key}
+                        title={item.reason}
+                        className="flex flex-col gap-1 rounded-xl border border-desk-border bg-desk-surfaceMuted/40 px-3 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-desk-ink">
+                              {item.name}
+                            </span>
+                            <span className="shrink-0 rounded bg-desk-surface px-1 py-0.2 text-[10px] text-desk-muted ring-1 ring-desk-border">
+                              {item.kind}
+                            </span>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                              item.configured
+                                ? "bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                            }`}
+                          >
+                            {item.configured ? "已配置" : "未配置"}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span
+                            className={`inline-flex items-center gap-1 font-medium shrink-0 ${
+                              item.status === "online"
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : item.status === "unconfigured"
+                                  ? "text-amber-600 dark:text-amber-400"
+                                  : "text-desk-muted"
+                            }`}
+                          >
+                            <span>{item.status === "online" ? "●" : "○"}</span>
+                            <span>
+                              {item.status === "online"
+                                ? "在线"
+                                : item.status === "unconfigured"
+                                  ? "未配置"
+                                  : "离线"}
+                              {typeof item.latencyMs === "number"
+                                ? ` ${item.latencyMs}ms`
+                                : ""}
+                            </span>
+                          </span>
+                          <span className="truncate text-[10px] text-desk-muted">
+                            {item.reason}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {memberError && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300">

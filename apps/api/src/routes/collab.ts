@@ -2147,6 +2147,13 @@ async function fetchWithTimeout(
 }
 
 collabRouter.post("/ping", async (c) => {
+  interface PingDetail {
+    configured: boolean;
+    status: PingStatus;
+    latency_ms?: number;
+    reason: string;
+  }
+
   const db = c.env.DB;
   const settings = await loadAppSettingsFromDb(db);
 
@@ -2163,14 +2170,21 @@ collabRouter.post("/ping", async (c) => {
   }
 
   const pools: Record<string, PingStatus> = {};
+  const poolDetails: Record<string, PingDetail> = {};
   await Promise.all(
     settings.aiPools.map(async (pool) => {
       const baseUrl = (pool.baseUrl ?? "").trim();
       const apiKey = (pool.apiKey ?? "").trim();
       if (!baseUrl || !apiKey) {
         pools[pool.id] = "unconfigured";
+        poolDetails[pool.id] = {
+          configured: false,
+          status: "unconfigured",
+          reason: "未填写接口地址或 API Key",
+        };
         return;
       }
+      const t0 = Date.now();
       try {
         const res = await fetchWithTimeout(
           `${resolveApiBaseUrl(baseUrl)}/models`,
@@ -2183,9 +2197,23 @@ collabRouter.post("/ping", async (c) => {
           },
           3000
         );
+        const latency_ms = Date.now() - t0;
         pools[pool.id] = res.ok ? "online" : "offline";
+        poolDetails[pool.id] = {
+          configured: true,
+          status: pools[pool.id],
+          latency_ms,
+          reason: res.ok ? "接口连通" : `HTTP ${res.status}`,
+        };
       } catch {
+        const latency_ms = Date.now() - t0;
         pools[pool.id] = "offline";
+        poolDetails[pool.id] = {
+          configured: true,
+          status: "offline",
+          latency_ms,
+          reason: "连接超时或不可达",
+        };
       }
     })
   );
@@ -2207,41 +2235,110 @@ collabRouter.post("/ping", async (c) => {
   }
 
   const members: Record<string, PingStatus> = {};
-  for (const m of settings.aiMembers) {
-    if (m.transport === "openai_api") {
-      if (m.poolId && m.poolId in pools) {
-        members[m.id] = pools[m.poolId];
-      } else {
-        const cfg = resolveMemberOpenAiConfig(m, settings);
-        if (!cfg.endpoint || !cfg.apiKey) {
-          members[m.id] = "unconfigured";
+  const memberDetails: Record<string, PingDetail> = {};
+  await Promise.all(
+    settings.aiMembers.map(async (m) => {
+      if (m.transport === "openai_api") {
+        if (m.poolId && m.poolId in pools) {
+          members[m.id] = pools[m.poolId];
+          memberDetails[m.id] = poolDetails[m.poolId];
         } else {
-          try {
-            const res = await fetchWithTimeout(
-              `${resolveApiBaseUrl(cfg.endpoint)}/models`,
-              {
-                method: "GET",
-                headers: {
-                  Authorization: `Bearer ${cfg.apiKey}`,
-                  Accept: "application/json",
+          const cfg = resolveMemberOpenAiConfig(m, settings);
+          if (!cfg.endpoint || !cfg.apiKey) {
+            members[m.id] = "unconfigured";
+            memberDetails[m.id] = {
+              configured: false,
+              status: "unconfigured",
+              reason: "未绑定可用路由池或 API Key",
+            };
+          } else {
+            const t0 = Date.now();
+            try {
+              const res = await fetchWithTimeout(
+                `${resolveApiBaseUrl(cfg.endpoint)}/models`,
+                {
+                  method: "GET",
+                  headers: {
+                    Authorization: `Bearer ${cfg.apiKey}`,
+                    Accept: "application/json",
+                  },
                 },
-              },
-              3000
-            );
-            members[m.id] = res.ok ? "online" : "offline";
-          } catch {
-            members[m.id] = "offline";
+                3000
+              );
+              const latency_ms = Date.now() - t0;
+              members[m.id] = res.ok ? "online" : "offline";
+              memberDetails[m.id] = {
+                configured: true,
+                status: members[m.id],
+                latency_ms,
+                reason: res.ok ? "接口连通" : `HTTP ${res.status}`,
+              };
+            } catch {
+              members[m.id] = "offline";
+              memberDetails[m.id] = {
+                configured: true,
+                status: "offline",
+                latency_ms: Date.now() - t0,
+                reason: "连接超时或不可达",
+              };
+            }
           }
         }
+      } else if (m.transport === "bot_webhook") {
+        const hookUrl = (m.webhookUrl ?? "").trim();
+        if (!hookUrl) {
+          members[m.id] = "unconfigured";
+          memberDetails[m.id] = {
+            configured: false,
+            status: "unconfigured",
+            reason: "未填写 Bot Webhook URL",
+          };
+        } else {
+          const t0 = Date.now();
+          try {
+            const res = await fetchWithTimeout(
+              hookUrl,
+              { method: "HEAD" },
+              3000
+            );
+            const latency_ms = Date.now() - t0;
+            const ok = res.status < 500;
+            members[m.id] = ok ? "online" : "offline";
+            memberDetails[m.id] = {
+              configured: true,
+              status: members[m.id],
+              latency_ms,
+              reason: ok ? "Webhook 可达" : `HTTP ${res.status}`,
+            };
+          } catch {
+            members[m.id] = "offline";
+            memberDetails[m.id] = {
+              configured: true,
+              status: "offline",
+              latency_ms: Date.now() - t0,
+              reason: "Webhook 不可达或超时",
+            };
+          }
+        }
+      } else if (m.transport === "mcp_remote") {
+        members[m.id] = "online";
+        memberDetails[m.id] = {
+          configured: true,
+          status: "online",
+          reason: "云端远程 MCP 就绪",
+        };
+      } else {
+        members[m.id] = localOnline ? "online" : "offline";
+        memberDetails[m.id] = {
+          configured: true,
+          status: members[m.id],
+          reason: localOnline
+            ? "本地守护进程在线"
+            : "未检测到本机心跳（电脑离线或未启动守护进程）",
+        };
       }
-    } else if (m.transport === "bot_webhook") {
-      members[m.id] = (m.webhookUrl ?? "").trim() ? "online" : "unconfigured";
-    } else if (m.transport === "mcp_remote") {
-      members[m.id] = "online";
-    } else {
-      members[m.id] = localOnline ? "online" : "offline";
-    }
-  }
+    })
+  );
 
   // Feishu real token probe
   const feishuAppId =
@@ -2254,7 +2351,13 @@ collabRouter.post("/ping", async (c) => {
     c.env.FEISHU_APP_SECRET ||
     "";
   let feishuStatus: PingStatus = "unconfigured";
+  let feishuDetail: PingDetail = {
+    configured: false,
+    status: "unconfigured",
+    reason: "未配置 App ID / Secret",
+  };
   if (feishuAppId && feishuAppSecret) {
+    const t0 = Date.now();
     try {
       const res = await fetchWithTimeout(
         "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
@@ -2268,15 +2371,34 @@ collabRouter.post("/ping", async (c) => {
         },
         3000
       );
+      const latency_ms = Date.now() - t0;
       const data = (await res.json().catch(() => ({}))) as { code?: number };
-      feishuStatus = res.ok && data.code === 0 ? "online" : "offline";
+      const ok = res.ok && data.code === 0;
+      feishuStatus = ok ? "online" : "offline";
+      feishuDetail = {
+        configured: true,
+        status: feishuStatus,
+        latency_ms,
+        reason: ok ? "飞书凭证有效" : "凭证无效或接口异常",
+      };
     } catch {
       feishuStatus = "offline";
+      feishuDetail = {
+        configured: true,
+        status: "offline",
+        latency_ms: Date.now() - t0,
+        reason: "连接超时或网络异常",
+      };
     }
   }
 
   // WeChat ClawBot: check recent relay activity within 24h
   let wechatStatus: PingStatus = "offline";
+  let wechatDetail: PingDetail = {
+    configured: true,
+    status: "offline",
+    reason: "24h 内无中继心跳",
+  };
   try {
     const wxRow = (await db
       .prepare(
@@ -2287,6 +2409,11 @@ collabRouter.post("/ping", async (c) => {
       const ageMs = Date.now() - Date.parse(String(wxRow.created_at));
       if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 24 * 60 * 60_000) {
         wechatStatus = "online";
+        wechatDetail = {
+          configured: true,
+          status: "online",
+          reason: "24h 内有中继活动",
+        };
       }
     }
   } catch {
@@ -2301,6 +2428,14 @@ collabRouter.post("/ping", async (c) => {
     channels: {
       feishu: feishuStatus,
       wechat: wechatStatus,
+    },
+    details: {
+      members: memberDetails,
+      pools: poolDetails,
+      channels: {
+        feishu: feishuDetail,
+        wechat: wechatDetail,
+      },
     },
   });
 });

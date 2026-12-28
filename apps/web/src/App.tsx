@@ -423,7 +423,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.3</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.4</span>
             </div>
           </div>
           <button
@@ -516,8 +516,16 @@ export function App() {
     </div>
   );
 
+  const isFullBleed = view === "collab" || view === "settings";
+
   return (
-    <div className="flex min-h-screen bg-desk-bg text-desk-ink">
+    <div
+      className={
+        isFullBleed
+          ? "flex h-screen overflow-hidden bg-desk-bg text-desk-ink"
+          : "flex min-h-screen bg-desk-bg text-desk-ink"
+      }
+    >
       {/* Desktop Sidebar */}
       <aside className="desk-glass hidden w-60 shrink-0 border-r border-desk-border lg:sticky lg:top-0 lg:block lg:h-screen">
         {renderSidebarContent()}
@@ -539,7 +547,13 @@ export function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={
+          isFullBleed
+            ? "flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden"
+            : "flex min-w-0 flex-1 flex-col"
+        }
+      >
         {/* Mobile Top Bar */}
         <header className="desk-glass sticky top-0 z-30 flex items-center justify-between border-b border-desk-border px-4 py-2.5 lg:hidden">
           <div className="flex items-center gap-2.5">
@@ -578,8 +592,8 @@ export function App() {
         {/* Main Content */}
         <main
           className={
-            view === "collab" || view === "settings"
-              ? "w-full flex-1 h-[calc(100vh-49px)] lg:h-screen overflow-hidden"
+            isFullBleed
+              ? "w-full min-h-0 flex-1 overflow-hidden"
               : "mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8"
           }
         >

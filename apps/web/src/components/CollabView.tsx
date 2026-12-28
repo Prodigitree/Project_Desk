@@ -505,15 +505,28 @@ function TriageSuggestionCard({
 
   if (!detailed) {
     return (
-      <div className="mt-1.5 max-w-xl rounded-lg border border-desk-accent/25 bg-desk-accent/5 px-2.5 py-1.5 space-y-1">
+      <div className="rounded-xl border border-desk-accent/25 bg-desk-accent/5 px-2.5 py-2 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-[0.6875rem] font-medium text-desk-accent">
+          <span className="inline-flex items-center gap-1">
+            <Sparkles className="w-3 h-3 shrink-0" /> 评审拆解建议
+          </span>
+          {onInspect && (
+            <button
+              type="button"
+              onClick={onInspect}
+              className="text-[0.6875rem] text-desk-muted hover:text-desk-ink"
+            >
+              详情 →
+            </button>
+          )}
+        </div>
         {actionable.map((a, i) => (
           <div
             key={a.id || i}
             className="flex items-center justify-between gap-2 text-[0.75rem]"
           >
-            <div className="min-w-0 flex items-center gap-1.5">
-              <Sparkles className="w-3 h-3 text-desk-accent shrink-0" />
-              <span className="font-medium text-desk-accent shrink-0">
+            <div className="min-w-0 flex items-center gap-1">
+              <span className="font-medium text-desk-ink shrink-0">
                 [{actionLabel[a.action] || a.action}]
               </span>
               <span className="text-desk-ink/90 truncate">
@@ -534,15 +547,6 @@ function TriageSuggestionCard({
                   <Check className="w-2.5 h-2.5" /> 确认
                 </button>
               ) : null}
-              {onInspect && (
-                <button
-                  type="button"
-                  onClick={onInspect}
-                  className="px-1.5 py-0.5 rounded border border-desk-border bg-desk-surface text-[0.6875rem] text-desk-muted hover:text-desk-ink"
-                >
-                  详情
-                </button>
-              )}
             </div>
           </div>
         ))}
@@ -1168,13 +1172,13 @@ export function CollabView({
   }, [threadId, projects]);
 
   return (
-    <div className="h-full flex bg-desk-surface overflow-hidden">
+    <div className="h-full min-h-0 w-full flex bg-desk-surface overflow-hidden">
       {/* Left narrow channel sidebar */}
-      <aside className="hidden md:flex w-52 shrink-0 flex-col border-r border-desk-border bg-desk-bg/40">
-        <div className="px-3 py-3 border-b border-desk-border text-[0.8125rem] font-semibold text-desk-ink">
+      <aside className="hidden md:flex h-full min-h-0 w-52 shrink-0 flex-col border-r border-desk-border bg-desk-bg/40">
+        <div className="shrink-0 px-3 py-3 border-b border-desk-border text-[0.8125rem] font-semibold text-desk-ink">
           频道
         </div>
-        <div className="flex-1 overflow-y-auto p-2 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-3">
           <button
             type="button"
             onClick={() => setThreadId("main")}
@@ -1218,16 +1222,16 @@ export function CollabView({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="m-2 px-2.5 py-1.5 rounded-lg border border-desk-border text-[0.75rem] text-desk-muted hover:text-desk-ink hover:bg-desk-surface"
+          className="shrink-0 m-2 px-2.5 py-1.5 rounded-lg border border-desk-border text-[0.75rem] text-desk-muted hover:text-desk-ink hover:bg-desk-surface"
         >
           管理 AI 成员与通道
         </button>
       </aside>
 
       {/* Main chat pane */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 h-full min-h-0 flex flex-col min-w-0 overflow-hidden">
         {/* Minimal top bar */}
-        <div className="px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-3">
+        <div className="shrink-0 px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 min-w-0">
             <Hash className="w-4 h-4 text-desk-muted shrink-0" />
             <span className="font-semibold text-sm text-desk-ink truncate">
@@ -1257,7 +1261,7 @@ export function CollabView({
         </div>
 
         {/* Message stream */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-1">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-1">
           {filteredMessages.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-desk-muted">
               暂无消息，输入 <code className="mx-1 px-1 rounded bg-desk-bg">@</code> 可直接呼叫设置中的 AI 成员
@@ -1283,17 +1287,27 @@ export function CollabView({
                 | undefined;
               const hasMergedChat = Boolean(mergedNodes && mergedNodes.length > 0);
               const isInspected = inspectedMsgId === msg.id;
+              const actionableTriage = (
+                (msg.metadata?.triage as CollabTriageAction[] | undefined) ?? []
+              ).filter((a) => a.action !== "chat_only");
+              const hasActionableTriage = actionableTriage.length > 0;
               return (
                 <div
                   key={msg.id}
                   className={`group relative flex items-start gap-3 px-2.5 py-2 rounded-xl transition-colors ${
+                    isHuman ? "flex-row-reverse" : ""
+                  } ${
                     isInspected
                       ? "bg-desk-accent/5 ring-1 ring-desk-accent/25"
                       : "hover:bg-desk-bg/60"
                   }`}
                 >
                   {/* Hover-only floating action bar */}
-                  <div className="hidden group-hover:flex items-center gap-0.5 absolute right-2 -top-2.5 px-1 py-0.5 rounded-lg border border-desk-border bg-desk-surface shadow-sm z-10">
+                  <div
+                    className={`hidden group-hover:flex items-center gap-0.5 absolute ${
+                      isHuman ? "left-2" : "right-2"
+                    } -top-2.5 px-1 py-0.5 rounded-lg border border-desk-border bg-desk-surface shadow-sm z-10`}
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -1401,27 +1415,48 @@ export function CollabView({
                     size="md"
                   />
 
-                  {/* Body */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[0.8125rem] font-semibold text-desk-ink">
-                        {displayName}
-                      </span>
-                      {sourcePill && (
-                        <span className="px-1.5 py-0.2 rounded text-[0.6875rem] bg-desk-bg border border-desk-border text-desk-muted">
-                          {sourcePill}
+                  {/* Body + optional right-side triage suggestion */}
+                  <div
+                    className={`flex-1 min-w-0 ${
+                      !isHuman && hasActionableTriage
+                        ? "flex flex-col xl:flex-row xl:items-start xl:justify-between gap-3"
+                        : ""
+                    }`}
+                  >
+                    <div
+                      className={`min-w-0 flex-1 ${
+                        isHuman ? "flex flex-col items-end" : ""
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center gap-2 ${
+                          isHuman ? "justify-end" : ""
+                        }`}
+                      >
+                        <span className="text-[0.8125rem] font-semibold text-desk-ink">
+                          {displayName}
                         </span>
-                      )}
-                      <span className="text-[0.6875rem] text-desk-muted">
-                        {formatDateTimeInTz(msg.created_at, settings.timeZone)}
-                      </span>
-                    </div>
-
-                    {!hasMergedChat && parsedContent.text && (
-                      <div className="mt-0.5 text-[0.8125rem] text-desk-ink/95 whitespace-pre-wrap break-words leading-[1.6]">
-                        {parsedContent.text}
+                        {sourcePill && (
+                          <span className="px-1.5 py-0.2 rounded text-[0.6875rem] bg-desk-bg border border-desk-border text-desk-muted">
+                            {sourcePill}
+                          </span>
+                        )}
+                        <span className="text-[0.6875rem] text-desk-muted">
+                          {formatDateTimeInTz(msg.created_at, settings.timeZone)}
+                        </span>
                       </div>
-                    )}
+
+                      {!hasMergedChat && parsedContent.text && (
+                        <div
+                          className={
+                            isHuman
+                              ? "mt-1 rounded-2xl rounded-tr-sm bg-desk-accent/10 border border-desk-accent/20 px-3.5 py-2 text-[0.8125rem] text-desk-ink whitespace-pre-wrap break-words leading-[1.6] max-w-2xl text-left"
+                              : "mt-0.5 text-[0.8125rem] text-desk-ink/95 whitespace-pre-wrap break-words leading-[1.6]"
+                          }
+                        >
+                          {parsedContent.text}
+                        </div>
+                      )}
 
                     {!hasAttachments && parsedContent.legacyImageCount > 0 && (
                       <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-desk-border bg-desk-bg px-2.5 py-1 text-xs text-desk-muted">
@@ -1485,27 +1520,6 @@ export function CollabView({
                       </button>
                     )}
 
-                    {msg.metadata?.triage && msg.metadata.triage.length > 0 && (
-                      <TriageSuggestionCard
-                        actions={msg.metadata.triage as CollabTriageAction[]}
-                        onInspect={() => setInspectedMsgId(msg.id)}
-                        onConfirm={async (actionId) => {
-                          if (!onConfirmTriage) return;
-                          const updated = await onConfirmTriage(msg.id, actionId);
-                          setMessages((prev) =>
-                            prev.map((m) => (m.id === updated.id ? updated : m))
-                          );
-                        }}
-                        onRevert={async (actionId) => {
-                          if (!onRevertTriage) return;
-                          const updated = await onRevertTriage(msg.id, actionId);
-                          setMessages((prev) =>
-                            prev.map((m) => (m.id === updated.id ? updated : m))
-                          );
-                        }}
-                      />
-                    )}
-
                     {(() => {
                       const ov = liveOverrides[msg.id];
                       const live = msg.metadata?.live;
@@ -1538,6 +1552,36 @@ export function CollabView({
                     })()}
 
                     {renderReactionBar(msg)}
+                    </div>
+
+                    {hasActionableTriage && (
+                      <div
+                        className={
+                          isHuman
+                            ? "mt-1.5 w-full max-w-sm self-end"
+                            : "xl:w-[290px] xl:shrink-0 xl:self-start"
+                        }
+                      >
+                        <TriageSuggestionCard
+                          actions={msg.metadata!.triage as CollabTriageAction[]}
+                          onInspect={() => setInspectedMsgId(msg.id)}
+                          onConfirm={async (actionId) => {
+                            if (!onConfirmTriage) return;
+                            const updated = await onConfirmTriage(msg.id, actionId);
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === updated.id ? updated : m))
+                            );
+                          }}
+                          onRevert={async (actionId) => {
+                            if (!onRevertTriage) return;
+                            const updated = await onRevertTriage(msg.id, actionId);
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === updated.id ? updated : m))
+                            );
+                          }}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1547,7 +1591,7 @@ export function CollabView({
         </div>
 
         {/* Single Slack composer with @ autocomplete popup */}
-        <div className="p-3 border-t border-desk-border relative">
+        <div className="shrink-0 p-3 border-t border-desk-border relative bg-desk-surface">
           {mentionQuery !== null && mentionSuggestions.length > 0 && (
             <div className="absolute left-3 right-3 bottom-full mb-1.5 max-w-sm rounded-xl border border-desk-border bg-desk-surface shadow-xl overflow-hidden z-20">
               {mentionSuggestions.map((m, idx) => (
@@ -1630,7 +1674,7 @@ export function CollabView({
         const actorLabel = actorId ? resolveActorLabel(actorId, enabledMembers) : undefined;
 
         return (
-          <aside className="w-full md:w-[380px] xl:w-[420px] shrink-0 border-l border-desk-border bg-desk-bg/35 flex flex-col overflow-hidden">
+          <aside className="w-full md:w-[380px] xl:w-[420px] h-full min-h-0 shrink-0 border-l border-desk-border bg-desk-bg/35 flex flex-col overflow-hidden">
             <div className="px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-2 bg-desk-surface">
               <span className="text-[0.8125rem] font-semibold text-desk-ink">
                 消息详情
