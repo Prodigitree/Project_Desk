@@ -85,6 +85,7 @@ export function App() {
 
   const api = useMemo(() => createApiClient(settings), [settings]);
   const lastPulledConnRef = useRef<string | null>(null);
+  const silentBusyRef = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -126,6 +127,40 @@ export function App() {
     void refresh();
   }, [refresh]);
 
+  // Silent auto-refresh every 15s while page is visible
+  const silentRefresh = useCallback(async () => {
+    if (silentBusyRef.current || document.visibilityState !== "visible") return;
+    silentBusyRef.current = true;
+    try {
+      const data = await api.getSnapshot(true, 14);
+      const normalized = { ...data, memories: data.memories ?? [] };
+      setSnapshot(normalized);
+      saveCachedSnapshot(normalized);
+      setOffline(false);
+      setErrorMsg(null);
+    } catch {
+      // Keep UI calm during transient background poll errors
+    } finally {
+      silentBusyRef.current = false;
+    }
+  }, [api]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void silentRefresh();
+    }, 15_000);
+    const onVisChange = () => {
+      if (document.visibilityState === "visible") {
+        void silentRefresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisChange);
+    };
+  }, [silentRefresh]);
+
   // Pull cloud settings from private D1 once per connection key (apiUrl + apiToken)
   useEffect(() => {
     const connKey = `${settings.apiUrl.trim()}|${settings.apiToken.trim()}`;
@@ -147,7 +182,9 @@ export function App() {
         });
       })
       .catch(() => {
-        // Ignore when offline or unauthenticated
+        if (!cancelled) {
+          lastPulledConnRef.current = null;
+        }
       });
     return () => {
       cancelled = true;
@@ -200,12 +237,52 @@ export function App() {
     snapshot.calendar.days.find((d) => d.date === todayYmd) ?? snapshot.calendar.days[0];
 
   const handleSaveSettings = (next: AppSettings) => {
+    const prevConnKey = `${settings.apiUrl.trim()}|${settings.apiToken.trim()}`;
+    const nextConnKey = `${next.apiUrl.trim()}|${next.apiToken.trim()}`;
     setSettings(next);
     saveSettings(next);
     const nextApi = createApiClient(next);
+
+    if (nextConnKey !== prevConnKey && next.apiToken.trim()) {
+      nextApi
+        .getCloudSettings()
+        .then((res) => {
+          if (res.settings) {
+            const merged = mergeCloudSettings(next, res.settings);
+            const finalSettings: AppSettings = {
+              ...merged,
+              feishuAppId: next.feishuAppId.trim() || merged.feishuAppId,
+              feishuAppSecret: next.feishuAppSecret.trim() || merged.feishuAppSecret,
+              feishuVerificationToken:
+                next.feishuVerificationToken.trim() || merged.feishuVerificationToken,
+              feishuEncryptKey: next.feishuEncryptKey.trim() || merged.feishuEncryptKey,
+              collabLlmApiKey: next.collabLlmApiKey.trim() || merged.collabLlmApiKey,
+            };
+            lastPulledConnRef.current = nextConnKey;
+            setSettings(finalSettings);
+            saveSettings(finalSettings);
+            showToast("已连接并同步云端设置");
+            return;
+          }
+          return nextApi.saveCloudSettings(pickCloudSettings(next)).then(() => {
+            lastPulledConnRef.current = nextConnKey;
+            showToast("设置已同步云端");
+          });
+        })
+        .catch(() => showToast("设置已保存本地"));
+      return;
+    }
+
     nextApi
       .saveCloudSettings(pickCloudSettings(next))
-      .then(() => showToast("设置已同步云端"))
+      .then((res) => {
+        if (res?.settings) {
+          const merged = mergeCloudSettings(next, res.settings);
+          setSettings(merged);
+          saveSettings(merged);
+        }
+        showToast("设置已同步云端");
+      })
       .catch(() => showToast("设置已保存本地"));
   };
 
@@ -319,7 +396,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-slate-400">v0.14.3</span>
+              <span className="text-[11px] font-medium text-slate-400">v0.14.4</span>
             </div>
           </div>
           <button

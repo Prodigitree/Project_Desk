@@ -4,8 +4,17 @@ import { type Env, nowIso } from "../db.ts";
 
 export const settingsRouter = new Hono<{ Bindings: Env }>();
 
+const PROTECTED_SECRET_KEYS = [
+  "feishuAppId",
+  "feishuAppSecret",
+  "feishuVerificationToken",
+  "feishuEncryptKey",
+  "collabLlmApiKey",
+] as const;
+
 const PutSettingsSchema = z.object({
   settings: z.record(z.unknown()),
+  allow_clear_secrets: z.boolean().optional(),
 });
 
 settingsRouter.get("/", async (c) => {
@@ -32,8 +41,43 @@ settingsRouter.put("/", async (c) => {
     return c.json({ error: "Invalid settings payload", details: parsed.error.flatten() }, 400);
   }
 
+  let existing: Record<string, unknown> = {};
+  const row = (await c.env.DB.prepare(
+    `SELECT value_json FROM user_settings WHERE key = 'default'`
+  ).first()) as { value_json?: string } | null;
+  if (row?.value_json) {
+    try {
+      const prev = JSON.parse(String(row.value_json));
+      if (prev && typeof prev === "object") {
+        existing = prev as Record<string, unknown>;
+      }
+    } catch {
+      existing = {};
+    }
+  }
+
+  const merged: Record<string, unknown> = {
+    ...existing,
+    ...parsed.data.settings,
+  };
+
+  if (parsed.data.allow_clear_secrets !== true) {
+    for (const key of PROTECTED_SECRET_KEYS) {
+      const incoming = parsed.data.settings[key];
+      const prevVal = existing[key];
+      const incomingEmpty =
+        incoming === undefined ||
+        incoming === null ||
+        (typeof incoming === "string" && incoming.trim() === "");
+      const hasPrev = typeof prevVal === "string" && prevVal.trim() !== "";
+      if (incomingEmpty && hasPrev) {
+        merged[key] = prevVal;
+      }
+    }
+  }
+
   const now = nowIso();
-  const valueJson = JSON.stringify(parsed.data.settings);
+  const valueJson = JSON.stringify(merged);
 
   await c.env.DB.prepare(
     `INSERT INTO user_settings (key, value_json, updated_at)
@@ -47,7 +91,7 @@ settingsRouter.put("/", async (c) => {
 
   return c.json({
     ok: true,
-    settings: parsed.data.settings,
+    settings: merged,
     updated_at: now,
   });
 });

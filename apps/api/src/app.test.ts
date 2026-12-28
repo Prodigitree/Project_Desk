@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.14.3");
+    assert.equal(dump.version, "0.14.4");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.14.3");
+    assert.equal(exported.version, "0.14.4");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -759,6 +759,52 @@ describe("Project Desk API integration", () => {
     const getData = (await getRes.json()) as any;
     assert.equal(getData.settings.theme, "dark");
     assert.equal(getData.settings.timeZone, "Asia/Shanghai");
+  });
+
+  it("preserves existing non-empty secrets when PUT /api/v1/settings sends blanks", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const seedRes = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            feishuAppId: "cli_keep_me",
+            feishuAppSecret: "sec_keep_me",
+            theme: "light",
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(seedRes.status, 200);
+
+    const overwriteAttempt = await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            feishuAppId: "",
+            feishuAppSecret: "",
+            theme: "dark",
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(overwriteAttempt.status, 200);
+    const data = (await overwriteAttempt.json()) as any;
+    assert.equal(data.settings.feishuAppId, "cli_keep_me");
+    assert.equal(data.settings.feishuAppSecret, "sec_keep_me");
+    assert.equal(data.settings.theme, "dark");
   });
 
   it("decrypts Feishu AES-256-CBC encrypted url_verification using D1 user_settings", async () => {
