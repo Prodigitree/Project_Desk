@@ -364,6 +364,15 @@ export function createApiClient(settings: AppSettings) {
         body: input,
       }),
 
+    messageDevinSession: (
+      sessionId: string,
+      input: { message: string; thread_id?: string }
+    ) =>
+      reqJson<{ ok: boolean }>(`/api/v1/collab/devin/session/${encodeURIComponent(sessionId)}/message`, {
+        method: "POST",
+        body: input,
+      }),
+
     deleteCollabMessage: (id: string) =>
       reqJson(`/api/v1/collab/${encodeURIComponent(id)}?actor=human`, {
         method: "DELETE",

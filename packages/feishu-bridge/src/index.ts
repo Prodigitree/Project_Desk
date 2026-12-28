@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as lark from "@larksuiteoapi/node-sdk";
 
-const BRIDGE_VERSION = "0.17.3";
+const BRIDGE_VERSION = "0.18.0";
 const MAX_MESSAGES = 100;
 const MAX_LOGS = 150;
 const MAX_SEEN_IDS = 1000;

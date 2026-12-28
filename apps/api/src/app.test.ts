@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.17.3");
+    assert.equal(dump.version, "0.18.0");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.17.3");
+    assert.equal(exported.version, "0.18.0");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1176,7 +1176,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.17.3");
+    assert.equal(((await healthRes.json()) as any).version, "0.18.0");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1219,7 +1219,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.17.3");
+    assert.equal(initData.result.serverInfo.version, "0.18.0");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1316,5 +1316,58 @@ describe("Project Desk API integration", () => {
     const collabData = (await collabRes.json()) as any;
     assert.equal(collabData.messages.length, 1);
     assert.equal(collabData.messages[0].device_name, "微信 ClawBot");
+  });
+
+  it("probes OpenRouter-style GET /key billing fields in POST /api/v1/collab/models", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/models")) {
+        return new Response(
+          JSON.stringify({ data: [{ id: "demo/model-a", owned_by: "demo" }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/key")) {
+        return new Response(
+          JSON.stringify({
+            data: { limit: 100, usage: 12.5, limit_remaining: 87.5, currency: "USD" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const res = await app.request(
+        "/api/v1/collab/models",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            llm_endpoint: "https://router.example/api/v1",
+            llm_api_key: "sk-test-key",
+          }),
+        },
+        env
+      );
+      assert.equal(res.status, 200);
+      const data = (await res.json()) as any;
+      assert.equal(data.ok, true);
+      assert.equal(data.models.length, 1);
+      assert.equal(data.billing.limit, 100);
+      assert.equal(data.billing.usage, 12.5);
+      assert.equal(data.billing.remaining, 87.5);
+      assert.equal(data.billing.currency, "USD");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

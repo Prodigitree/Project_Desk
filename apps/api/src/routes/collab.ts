@@ -273,16 +273,19 @@ collabRouter.post("/models", async (c) => {
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
-  // Best-effort billing/quota probe (silent when unsupported)
+  // Best-effort billing/quota probe: try OpenRouter-style GET /key first, then fallback to OpenAI subscription endpoint
   let billing: {
     hard_limit_usd?: number | null;
     soft_limit_usd?: number | null;
+    limit?: number | null;
+    usage?: number | null;
+    remaining?: number | null;
     currency?: string;
   } | null = null;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
-    const billRes = await fetch(`${baseUrl}/dashboard/billing/subscription`, {
+    const keyRes = await fetch(`${baseUrl}/key`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -290,23 +293,62 @@ collabRouter.post("/models", async (c) => {
       },
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
-    if (billRes.ok) {
-      const billJson = (await billRes.json()) as Record<string, unknown>;
-      if (
-        typeof billJson.hard_limit_usd === "number" ||
-        typeof billJson.soft_limit_usd === "number"
-      ) {
+    if (keyRes.ok) {
+      const keyJson = (await keyRes.json()) as Record<string, unknown>;
+      const d = (
+        keyJson.data && typeof keyJson.data === "object"
+          ? keyJson.data
+          : keyJson
+      ) as Record<string, unknown>;
+      const toNum = (v: unknown): number | null =>
+        typeof v === "number" && Number.isFinite(v) ? v : null;
+      const limit = toNum(d.limit);
+      const usage = toNum(d.usage);
+      const remaining = toNum(d.limit_remaining ?? d.remaining ?? d.balance);
+      if (limit !== null || usage !== null || remaining !== null) {
         billing = {
-          hard_limit_usd:
-            typeof billJson.hard_limit_usd === "number" ? billJson.hard_limit_usd : null,
-          soft_limit_usd:
-            typeof billJson.soft_limit_usd === "number" ? billJson.soft_limit_usd : null,
-          currency: typeof billJson.currency === "string" ? billJson.currency : "USD",
+          limit,
+          usage,
+          remaining,
+          hard_limit_usd: limit,
+          currency: typeof d.currency === "string" ? d.currency : "USD",
         };
       }
     }
   } catch {
     billing = null;
+  }
+
+  if (billing === null) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const billRes = await fetch(`${baseUrl}/dashboard/billing/subscription`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: "application/json",
+        },
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+      if (billRes.ok) {
+        const billJson = (await billRes.json()) as Record<string, unknown>;
+        if (
+          typeof billJson.hard_limit_usd === "number" ||
+          typeof billJson.soft_limit_usd === "number"
+        ) {
+          billing = {
+            hard_limit_usd:
+              typeof billJson.hard_limit_usd === "number" ? billJson.hard_limit_usd : null,
+            soft_limit_usd:
+              typeof billJson.soft_limit_usd === "number" ? billJson.soft_limit_usd : null,
+            currency: typeof billJson.currency === "string" ? billJson.currency : "USD",
+          };
+        }
+      }
+    } catch {
+      billing = null;
+    }
   }
 
   return c.json({ ok: true, models, billing });

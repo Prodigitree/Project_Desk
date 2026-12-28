@@ -85,6 +85,9 @@ export interface LlmModelInfo {
 export interface LlmBillingInfo {
   hard_limit_usd?: number | null;
   soft_limit_usd?: number | null;
+  limit?: number | null;
+  usage?: number | null;
+  remaining?: number | null;
   currency?: string;
 }
 

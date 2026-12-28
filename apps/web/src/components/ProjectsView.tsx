@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Brain, Check, Copy, FolderPlus, Pencil, Plus, Trash2, GitBranch } from "lucide-react";
+import { Brain, Check, ChevronDown, ChevronRight, Copy, FolderPlus, Pencil, Plus, Trash2, GitBranch } from "lucide-react";
 import type { Memory, ProjectGroup, ProjectWithDecisions } from "../lib/types";
 import type { MemoryCategory, MemoryScope, ProjectStatus } from "@project-desk/shared";
 import { RoundedSelect } from "./RoundedSelect";
@@ -34,6 +34,8 @@ interface ProjectsViewProps {
     category: MemoryCategory;
     title: string;
     content: string;
+    group_id?: string | null;
+    project_id?: string | null;
   }) => Promise<void>;
   onDeleteMemory: (id: string) => Promise<void>;
   onCopySnapshot: (projectId?: string, groupId?: string) => Promise<void>;
@@ -57,6 +59,12 @@ export function ProjectsView({
   const [memTitle, setMemTitle] = useState("");
   const [memContent, setMemContent] = useState("");
   const [memCategory, setMemCategory] = useState<MemoryCategory>("preference");
+  const [memScope, setMemScope] = useState<MemoryScope>("global");
+  const [memGroupId, setMemGroupId] = useState("");
+  const [memProjectId, setMemProjectId] = useState("");
+  const [memFilterScope, setMemFilterScope] = useState<string>("all");
+  const [memSearch, setMemSearch] = useState("");
+  const [collapsedMemGroups, setCollapsedMemGroups] = useState<Record<string, boolean>>({});
   const [showMemForm, setShowMemForm] = useState(false);
   const [showGroupForm, setShowGroupForm] = useState(false);
   const [groupName, setGroupName] = useState("");
@@ -511,16 +519,16 @@ export function ProjectsView({
         );
       })}
 
-      {/* Cross-AI Shared Memory Section */}
-      <section className="space-y-3 border-t border-slate-200 pt-6 dark:border-slate-800">
-        <div className="flex items-center justify-between">
+      {/* Cross-AI Shared Memory Section (Grouped by Global / Group / Project) */}
+      <section className="space-y-4 border-t border-slate-200 pt-6 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Brain className="h-4 w-4 text-sky-500" />
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               跨 AI 共享记忆 ({memories.length})
             </h3>
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              所有 MCP 与快照自动同步这份记忆
+              按全局 / 项目组 / 项目分组，所有 MCP 与快照自动同步
             </span>
           </div>
           {!offline && (
@@ -534,16 +542,78 @@ export function ProjectsView({
           )}
         </div>
 
+        {/* Filter bar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setMemFilterScope("all")}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                memFilterScope === "all"
+                  ? "bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+              }`}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              onClick={() => setMemFilterScope("global")}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                memFilterScope === "global"
+                  ? "bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+              }`}
+            >
+              全局
+            </button>
+            {groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setMemFilterScope(`g:${g.id}`)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  memFilterScope === `g:${g.id}`
+                    ? "bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                }`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: g.color || "#64748b" }}
+                />
+                {g.name}
+              </button>
+            ))}
+          </div>
+          <input
+            value={memSearch}
+            onChange={(e) => setMemSearch(e.target.value)}
+            placeholder="搜索记忆标题或内容..."
+            className="min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900"
+          />
+        </div>
+
         {showMemForm && (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!memTitle.trim() || !memContent.trim()) return;
+              const selectedProj =
+                memScope === "project" ? projects.find((p) => p.id === memProjectId) : undefined;
+              const resolvedGroupId =
+                memScope === "global"
+                  ? null
+                  : memScope === "project"
+                    ? selectedProj?.group_id ?? (memGroupId || null)
+                    : memGroupId || null;
               await onCreateMemory({
-                scope: "global",
+                scope: memScope,
                 category: memCategory,
                 title: memTitle.trim(),
                 content: memContent.trim(),
+                group_id: resolvedGroupId,
+                project_id: memScope === "project" ? memProjectId || null : null,
               });
               setMemTitle("");
               setMemContent("");
@@ -558,6 +628,44 @@ export function ProjectsView({
                 placeholder="记忆标题"
                 className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
               />
+              <RoundedSelect
+                value={memScope}
+                onChange={(v) => {
+                  const nextScope = v as MemoryScope;
+                  setMemScope(nextScope);
+                  if (nextScope !== "global" && !memGroupId && groups[0]) {
+                    setMemGroupId(groups[0].id);
+                  }
+                  if (nextScope === "project" && !memProjectId && projects[0]) {
+                    setMemProjectId(projects[0].id);
+                  }
+                }}
+                options={[
+                  { value: "global", label: "全局共享" },
+                  { value: "group", label: "项目组级" },
+                  { value: "project", label: "具体项目级" },
+                ]}
+              />
+              {(memScope === "group" || memScope === "project") && groups.length > 0 && (
+                <RoundedSelect
+                  value={memGroupId || groups[0]?.id || ""}
+                  onChange={(v) => {
+                    setMemGroupId(v);
+                    const firstProj = projects.find((p) => p.group_id === v);
+                    setMemProjectId(firstProj?.id ?? "");
+                  }}
+                  options={groups.map((g) => ({ value: g.id, label: g.name }))}
+                />
+              )}
+              {memScope === "project" && (
+                <RoundedSelect
+                  value={memProjectId}
+                  onChange={(v) => setMemProjectId(v)}
+                  options={projects
+                    .filter((p) => !memGroupId || p.group_id === memGroupId)
+                    .map((p) => ({ value: p.id, label: p.name }))}
+                />
+              )}
               <RoundedSelect
                 value={memCategory}
                 onChange={(v) => setMemCategory(v as MemoryCategory)}
@@ -595,42 +703,139 @@ export function ProjectsView({
           </form>
         )}
 
-        <div className="grid gap-3 md:grid-cols-2">
-          {memories.map((m) => (
-            <div
-              key={m.id}
-              className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm dark:border-slate-800 dark:bg-slate-900"
-            >
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
-                    {m.scope}/{m.category}
-                  </span>
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    {m.title}
-                  </span>
-                </div>
-                <p className="leading-relaxed text-slate-600 dark:text-slate-300">
-                  {m.content}
-                </p>
-                <div className="text-[10px] text-slate-400">来源：{m.source_actor}</div>
+        {(() => {
+          const q = memSearch.trim().toLowerCase();
+          const projectMap = new Map(projects.map((p) => [p.id, p]));
+          const matchGroupOf = (m: Memory): string | null => {
+            if (m.group_id) return m.group_id;
+            if (m.project_id) return projectMap.get(m.project_id)?.group_id ?? null;
+            return null;
+          };
+
+          const filtered = memories.filter((m) => {
+            if (q) {
+              const hay = `${m.title}\n${m.content}\n${m.category}\n${m.source_actor}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            if (memFilterScope === "global") return m.scope === "global";
+            if (memFilterScope.startsWith("g:")) {
+              return matchGroupOf(m) === memFilterScope.slice(2);
+            }
+            return true;
+          });
+
+          const sections: Array<{
+            key: string;
+            label: string;
+            color?: string;
+            items: Memory[];
+          }> = [];
+
+          const globalItems = filtered.filter((m) => m.scope === "global");
+          if (globalItems.length > 0) {
+            sections.push({ key: "global", label: "全局共享记忆", color: "#0ea5e9", items: globalItems });
+          }
+
+          const usedIds = new Set(globalItems.map((m) => m.id));
+          for (const g of groups) {
+            const gItems = filtered.filter((m) => !usedIds.has(m.id) && matchGroupOf(m) === g.id);
+            if (gItems.length > 0) {
+              sections.push({ key: `g:${g.id}`, label: g.name, color: g.color || "#64748b", items: gItems });
+              gItems.forEach((m) => usedIds.add(m.id));
+            }
+          }
+
+          const otherItems = filtered.filter((m) => !usedIds.has(m.id));
+          if (otherItems.length > 0) {
+            sections.push({ key: "other", label: "其他未归类记忆", color: "#94a3b8", items: otherItems });
+          }
+
+          if (sections.length === 0) {
+            return (
+              <div className="rounded-lg border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-800">
+                当前筛选下暂无共享记忆
               </div>
-              {!offline && (
-                <button
-                  onClick={() => void onDeleteMemory(m.id)}
-                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
+            );
+          }
+
+          return (
+            <div className="space-y-3">
+              {sections.map((sec) => {
+                const collapsed = Boolean(collapsedMemGroups[sec.key]);
+                return (
+                  <div
+                    key={sec.key}
+                    className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-900/40"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedMemGroups((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }))
+                      }
+                      className="flex w-full items-center gap-2 text-left text-xs font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      {collapsed ? (
+                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                      )}
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: sec.color || "#64748b" }}
+                      />
+                      <span>{sec.label}</span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
+                        {sec.items.length}
+                      </span>
+                    </button>
+
+                    {!collapsed && (
+                      <div className="mt-2.5 grid gap-3 md:grid-cols-2">
+                        {sec.items.map((m) => {
+                          const projName = m.project_id ? projectMap.get(m.project_id)?.name : null;
+                          return (
+                            <div
+                              key={m.id}
+                              className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                                    {m.scope}/{m.category}
+                                  </span>
+                                  {projName && (
+                                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                                      {projName}
+                                    </span>
+                                  )}
+                                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                    {m.title}
+                                  </span>
+                                </div>
+                                <p className="leading-relaxed text-slate-600 dark:text-slate-300">
+                                  {m.content}
+                                </p>
+                                <div className="text-[10px] text-slate-400">来源：{m.source_actor}</div>
+                              </div>
+                              {!offline && (
+                                <button
+                                  onClick={() => void onDeleteMemory(m.id)}
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          ))}
-          {memories.length === 0 && (
-            <div className="col-span-full rounded-lg border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400 dark:border-slate-800">
-              暂无共享记忆
-            </div>
-          )}
-        </div>
+          );
+        })()}
       </section>
     </div>
   );

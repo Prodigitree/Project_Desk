@@ -139,7 +139,7 @@ exportRouter.get("/", async (c) => {
   ]);
 
   const payload = {
-    version: "0.17.3",
+    version: "0.18.0",
     exported_at: nowIso(),
     groups: (groupsRes.results ?? []).map((r) => mapGroupRow(r as Record<string, unknown>)),
     projects: projectsRes.results ?? [],

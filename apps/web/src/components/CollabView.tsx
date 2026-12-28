@@ -79,6 +79,18 @@ interface CollabViewProps {
     title?: string;
     thread_id?: string;
   }) => Promise<void>;
+  onMessageDevin?: (
+    sessionId: string,
+    input: { message: string; thread_id?: string }
+  ) => Promise<void>;
+}
+
+function extractDevinSessionId(content: string): string | null {
+  const m1 = /Session ID[：:]\s*([a-zA-Z0-9_-]+)/i.exec(content);
+  if (m1?.[1]) return m1[1];
+  const m2 = /app\.devin\.ai\/sessions\/([a-zA-Z0-9_-]+)/i.exec(content);
+  if (m2?.[1]) return m2[1];
+  return null;
 }
 
 const STAGE_META: Record<CollabStage, { label: string; badge: string }> = {
@@ -154,6 +166,7 @@ export function CollabView({
   onOpenSettings,
   onNotify,
   onDispatchDevin,
+  onMessageDevin,
 }: CollabViewProps) {
   const [threadId, setThreadId] = useState("main");
   const [mentionFilter, setMentionFilter] = useState("");
@@ -247,6 +260,40 @@ export function CollabView({
     usage?: LlmUsageInfo | null;
   } | null>(null);
   const [dispatchingDevin, setDispatchingDevin] = useState(false);
+  const [replyDevinMsgId, setReplyDevinMsgId] = useState<string | null>(null);
+  const [devinReplyText, setDevinReplyText] = useState("");
+  const [sendingDevinReply, setSendingDevinReply] = useState(false);
+  const [replyingMsgId, setReplyingMsgId] = useState<string | null>(null);
+
+  const handleReplyWithAi = async (msg: CollabMessage) => {
+    if (!hasLlmConfig || offline) return;
+    setReplyingMsgId(msg.id);
+    setErrorMsg(null);
+    try {
+      const activeProject = threadId.startsWith("project:")
+        ? projects.find((p) => `project:${p.id}` === threadId)
+        : null;
+      const reviewRes = await onRunReview({
+        thread_id: threadId,
+        content: msg.content,
+        llm_endpoint: settings.collabLlmEndpoint.trim(),
+        llm_api_key: settings.collabLlmApiKey.trim(),
+        llm_model: settings.collabLlmModel.trim(),
+        system_context: activeProject
+          ? `当前项目：${activeProject.name}\n简报：${activeProject.brief}`
+          : undefined,
+      });
+      if (reviewRes && (reviewRes.model || reviewRes.usage)) {
+        setLastReviewUsage({ model: reviewRes.model, usage: reviewRes.usage });
+      }
+      await load();
+      onNotify("已完成 AI 回复");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "AI 回复失败");
+    } finally {
+      setReplyingMsgId(null);
+    }
+  };
 
   const formatWaitLabel = (iso: string) => {
     const ms = Date.now() - Date.parse(iso);
@@ -490,6 +537,34 @@ export function CollabView({
                   </button>
                   {!offline && (
                     <>
+                      {extractDevinSessionId(m.content) && onMessageDevin && (
+                        <button
+                          onClick={() => {
+                            if (replyDevinMsgId === m.id) {
+                              setReplyDevinMsgId(null);
+                            } else {
+                              setReplyDevinMsgId(m.id);
+                              setDevinReplyText("");
+                            }
+                          }}
+                          title="向该 Devin 会话发送多轮追问"
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950"
+                        >
+                          <MessageSquare className="h-3 w-3" />
+                          追问 Devin
+                        </button>
+                      )}
+                      {hasLlmConfig && m.sender !== "ai-reviewer" && (
+                        <button
+                          disabled={replyingMsgId === m.id}
+                          onClick={() => void handleReplyWithAi(m)}
+                          title="使用在线多模型路由直接回复/评审"
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] text-amber-700 hover:bg-amber-50 disabled:opacity-50 dark:text-amber-300 dark:hover:bg-amber-950"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {replyingMsgId === m.id ? "回复中..." : "AI 回复"}
+                        </button>
+                      )}
                       {(m.dispatch_status === "pending" ||
                         m.dispatch_status === "in_progress") && (
                         <>
@@ -544,6 +619,52 @@ export function CollabView({
               <div className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-800 dark:text-slate-200">
                 {renderContentWithMentions(m.content)}
               </div>
+
+              {replyDevinMsgId === m.id && (() => {
+                const sid = extractDevinSessionId(m.content);
+                if (!sid || !onMessageDevin) return null;
+                return (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-2 dark:border-indigo-900 dark:bg-indigo-950/30">
+                    <input
+                      value={devinReplyText}
+                      onChange={(e) => setDevinReplyText(e.target.value)}
+                      placeholder={`向 Devin 会话 ${sid.slice(0, 8)}... 发送追问或补充指令`}
+                      className="min-w-[200px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={sendingDevinReply || !devinReplyText.trim()}
+                      onClick={async () => {
+                        setSendingDevinReply(true);
+                        setErrorMsg(null);
+                        try {
+                          await onMessageDevin(sid, {
+                            message: devinReplyText.trim(),
+                            thread_id: threadId,
+                          });
+                          setDevinReplyText("");
+                          setReplyDevinMsgId(null);
+                          await load();
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : "发送追问失败");
+                        } finally {
+                          setSendingDevinReply(false);
+                        }
+                      }}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {sendingDevinReply ? "发送中..." : "发送追问"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReplyDevinMsgId(null)}
+                      className="rounded-lg px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      取消
+                    </button>
+                  </div>
+                );
+              })()}
 
               {m.verdict && (
                 <div className="mt-3 grid gap-2 rounded-lg border border-amber-200/70 bg-amber-50/40 p-2.5 sm:grid-cols-2 dark:border-amber-900/50 dark:bg-amber-950/20">

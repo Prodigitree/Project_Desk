@@ -411,7 +411,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-slate-400">v0.17.3</span>
+              <span className="text-[11px] font-medium text-slate-400">v0.18.0</span>
             </div>
           </div>
           <button
@@ -637,6 +637,11 @@ export function App() {
               await refresh();
               showToast("已派发至 Devin Cloud");
             }}
+            onMessageDevin={async (sessionId, input) => {
+              await api.messageDevinSession(sessionId, input);
+              await refresh();
+              showToast("已向 Devin 发送追问");
+            }}
           />
         )}
 
@@ -689,6 +694,8 @@ export function App() {
               category: MemoryCategory;
               title: string;
               content: string;
+              group_id?: string | null;
+              project_id?: string | null;
             }) => {
               await api.createMemory(input);
               await refresh();
