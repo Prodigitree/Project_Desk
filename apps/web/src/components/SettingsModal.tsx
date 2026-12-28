@@ -42,7 +42,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.6";
+const CURRENT_VERSION = "0.25.7";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -467,13 +467,13 @@ export function SettingsModal({
 
   if (!open) return null;
 
-  const tabs: { key: SettingsTab; label: string; desc: string; icon: typeof Wifi }[] = [
-    { key: "appearance", label: "外观与阅读", desc: "主题与密度", icon: Palette },
-    { key: "calendar", label: "日历与时区", desc: "节假日与起始日", icon: CalendarDays },
-    { key: "ai", label: "AI 与通道", desc: "成员、路由与入口", icon: Bot },
-    { key: "reminders", label: "提醒与设备", desc: "路由与免打扰", icon: Bell },
-    { key: "connection", label: "连接与同步", desc: "API 与备份", icon: Wifi },
-    { key: "about", label: "关于与文档", desc: "版本与教程", icon: BookOpen },
+  const tabs: { key: SettingsTab; label: string; icon: typeof Wifi }[] = [
+    { key: "appearance", label: "外观与阅读", icon: Palette },
+    { key: "calendar", label: "日历与时区", icon: CalendarDays },
+    { key: "ai", label: "AI 与通道", icon: Bot },
+    { key: "reminders", label: "提醒与设备", icon: Bell },
+    { key: "connection", label: "连接与同步", icon: Wifi },
+    { key: "about", label: "关于与文档", icon: BookOpen },
   ];
 
   const copyText = (key: string, value: string) => {
@@ -973,7 +973,7 @@ export function SettingsModal({
               key={item.key}
               type="button"
               onClick={() => setTab(item.key)}
-              className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition ${
+              className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left transition ${
                 active
                   ? "bg-desk-surface text-desk-ink shadow-sm ring-1 ring-desk-border"
                   : "text-desk-muted hover:bg-desk-surface/60 hover:text-desk-ink"
@@ -992,9 +992,6 @@ export function SettingsModal({
                 <span className="block whitespace-nowrap text-xs font-semibold">
                   {item.label}
                 </span>
-                <span className="hidden truncate text-[10px] text-desk-muted md:block">
-                  {item.desc}
-                </span>
               </span>
             </button>
           );
@@ -1007,9 +1004,6 @@ export function SettingsModal({
           <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">外观与阅读</h3>
-              <p className="mt-0.5 text-xs text-desk-muted">
-                自定义全局配色主题、排版密度与启动默认视图。
-              </p>
             </div>
             <div className={`${CARD_CLS} space-y-5`}>
               <div>
@@ -1161,9 +1155,6 @@ export function SettingsModal({
           <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">日历与时区</h3>
-              <p className="mt-0.5 text-xs text-desk-muted">
-                影响任务截止时间、日志显示和工作日节假日标记。
-              </p>
             </div>
             <div className={`${CARD_CLS} space-y-4`}>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -2839,9 +2830,6 @@ export function SettingsModal({
           <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">提醒与设备</h3>
-              <p className="mt-0.5 text-xs text-desk-muted">
-                控制多端弹窗提醒的投递策略与夜间免打扰时段。
-              </p>
             </div>
             <div className={`${CARD_CLS} space-y-4`}>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -2936,9 +2924,6 @@ export function SettingsModal({
           <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">连接与同步</h3>
-              <p className="mt-0.5 text-xs text-desk-muted">
-                配置云端 API 端点、访问令牌以及本地快照备份工具。
-              </p>
             </div>
             <div className={`${CARD_CLS} space-y-4`}>
               <div>
@@ -3008,9 +2993,6 @@ export function SettingsModal({
           <div className="mx-auto max-w-4xl space-y-4">
             <div>
               <h3 className="text-base font-bold text-desk-ink">关于与文档</h3>
-              <p className="mt-0.5 text-xs text-desk-muted">
-                版本信息、更新检查与项目开源文档入口。
-              </p>
             </div>
             <div className={`${CARD_CLS} space-y-3`}>
               <div className="flex items-center justify-between gap-2">

@@ -134,6 +134,15 @@ export function CalendarView({
 
   // Option B: Right Slide-Over Drawer (closed by default so calendar is 100% full width)
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [overrideType, setOverrideType] = useState<OverrideDayType>("leave");
   const [overrideNote, setOverrideNote] = useState(settings.defaultLeaveNote || "请假");
@@ -428,7 +437,7 @@ export function CalendarView({
                   const cleanLabel = d ? formatCleanDayLabel(d) : "";
 
                   const cellBg = isSelected
-                    ? "bg-sky-50/90 dark:bg-sky-950/50"
+                    ? "bg-sky-50/95 dark:bg-sky-950/60 shadow-inner"
                     : !isActiveMonth
                       ? "bg-slate-100/80 opacity-45 hover:opacity-75 dark:bg-slate-950/75 dark:opacity-40 dark:hover:opacity-70"
                       : d?.day_type === "holiday"
@@ -509,14 +518,12 @@ export function CalendarView({
         </div>
       </div>
 
-      {/* Option B: Right Slide-Over Day Detail Drawer */}
+      {/* Floating Rounded Right Day Card (no backdrop blur) */}
       {drawerOpen && (
-        <>
-          <div
-            onClick={() => setDrawerOpen(false)}
-            className="fixed inset-0 z-40 bg-slate-950/30 backdrop-blur-[2px]"
-          />
-          <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-desk-border bg-desk-surface shadow-2xl">
+        <aside
+          style={{ marginTop: 0 }}
+          className="animate-desk-pop-in fixed right-5 top-5 bottom-5 z-40 flex w-[calc(100vw-2.5rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-desk-border bg-desk-surface/95 shadow-2xl backdrop-blur-xl"
+        >
             <div className="flex items-center justify-between border-b border-desk-border px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <CalendarDays className="h-4 w-4 text-sky-500" />
@@ -748,7 +755,6 @@ export function CalendarView({
               </section>
             </div>
           </aside>
-        </>
       )}
     </div>
   );

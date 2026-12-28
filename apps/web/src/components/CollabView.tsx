@@ -381,10 +381,12 @@ function AttachmentStrip({
   attachments,
   settings,
   onPreviewImage,
+  onMediaLoad,
 }: {
   attachments: CollabAttachment[];
   settings: AppSettings;
   onPreviewImage: (url: string) => void;
+  onMediaLoad?: () => void;
 }) {
   return (
     <div className="mt-2 flex flex-wrap gap-2">
@@ -403,6 +405,7 @@ function AttachmentStrip({
                   src={resolvedUrl}
                   alt={att.name || "图片"}
                   loading="lazy"
+                  onLoad={() => onMediaLoad?.()}
                   className="max-h-52 max-w-xs object-cover"
                 />
               </button>
@@ -828,6 +831,23 @@ export function CollabView({
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const pinBottomUntilRef = useRef<number>(0);
+
+  const jumpToBottom = useCallback(() => {
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
+  const handleMediaLoad = useCallback(() => {
+    const el = streamRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
+    if (Date.now() <= pinBottomUntilRef.current || nearBottom) {
+      jumpToBottom();
+    }
+  }, [jumpToBottom]);
 
   const enabledMembers = useMemo<AiMemberProfile[]>(
     () => (settings.aiMembers ?? []).filter((m) => m.enabled !== false),
@@ -868,11 +888,13 @@ export function CollabView({
   }, [offline, onFetchMessages, threadId, onNotify]);
 
   useEffect(() => {
+    pinBottomUntilRef.current = Date.now() + 2500;
     loadMessages();
   }, [loadMessages]);
 
   useEffect(() => {
     setInspectedMsgId(null);
+    pinBottomUntilRef.current = Date.now() + 2500;
   }, [threadId]);
 
   const inspectedMsg = useMemo(
@@ -881,8 +903,20 @@ export function CollabView({
   );
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, threadId]);
+    if (messages.length === 0) return;
+    const el = streamRef.current;
+    const nearBottom = el
+      ? el.scrollHeight - el.scrollTop - el.clientHeight < 220
+      : true;
+    if (Date.now() <= pinBottomUntilRef.current || nearBottom) {
+      const raf = requestAnimationFrame(() => jumpToBottom());
+      const t = window.setTimeout(jumpToBottom, 120);
+      return () => {
+        cancelAnimationFrame(raf);
+        window.clearTimeout(t);
+      };
+    }
+  }, [messages.length, threadId, jumpToBottom]);
 
   const hasInProgress = useMemo(
     () => messages.some((m) => m.dispatch_status === "in_progress"),
@@ -1270,7 +1304,7 @@ export function CollabView({
         </div>
 
         {/* Message stream */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-1">
+        <div ref={streamRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-1">
           {filteredMessages.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-desk-muted">
               暂无消息，输入 <code className="mx-1 px-1 rounded bg-desk-bg">@</code> 可直接呼叫设置中的 AI 成员
@@ -1489,6 +1523,7 @@ export function CollabView({
                         attachments={msg.metadata.attachments as CollabAttachment[]}
                         settings={settings}
                         onPreviewImage={(url) => setLightboxUrl(url)}
+                        onMediaLoad={handleMediaLoad}
                       />
                     )}
 
