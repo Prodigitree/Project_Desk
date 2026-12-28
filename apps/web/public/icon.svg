@@ -4,13 +4,13 @@
     .bar1 { fill: url(#bar1-light); }
     .bar2 { fill: url(#bar2-light); }
     .bar3 { fill: url(#bar3-light); }
-    .spark { fill: #1e293b; }
+    .spark { fill: url(#star-gold); stroke: #d97706; stroke-width: 0.9; stroke-linejoin: round; }
     @media (prefers-color-scheme: dark) {
       .bg-rect { fill: url(#bg-dark); stroke: #334155; }
       .bar1 { fill: url(#bar1-dark); }
       .bar2 { fill: url(#bar2-dark); }
       .bar3 { fill: url(#bar3-dark); }
-      .spark { fill: #f8fafc; }
+      .spark { fill: url(#star-gold); stroke: #f59e0b; stroke-width: 0.7; }
     }
   </style>
   <defs>
@@ -45,6 +45,10 @@
     <linearGradient id="bar3-dark" x1="93" y1="26" x2="93" y2="66" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#45e0a8"/>
       <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="star-gold" x1="80" y1="74" x2="106" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
     </linearGradient>
     <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.4"/>

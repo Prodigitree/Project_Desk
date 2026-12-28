@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bar1" x1="35" y1="26" x2="35" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="bar2" x1="64" y1="26" x2="64" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="bar3" x1="93" y1="26" x2="93" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="star-gold" x1="80" y1="74" x2="106" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(64 64) scale(1.32) translate(-65 -64)">
+    <rect x="24" y="26" width="22" height="76" rx="8" fill="url(#bar1)"/>
+    <rect x="24.5" y="26.5" width="21" height="75" rx="7.5" stroke="url(#rim)" stroke-width="1"/>
+    <rect x="53" y="26" width="22" height="58" rx="8" fill="url(#bar2)"/>
+    <rect x="53.5" y="26.5" width="21" height="57" rx="7.5" stroke="url(#rim)" stroke-width="1"/>
+    <rect x="82" y="26" width="22" height="40" rx="8" fill="url(#bar3)"/>
+    <rect x="82.5" y="26.5" width="21" height="39" rx="7.5" stroke="url(#rim)" stroke-width="1"/>
+    <path d="M93 74 C94.2 82.8 97.2 85.8 106 87 C97.2 88.2 94.2 91.2 93 100 C91.8 91.2 88.8 88.2 80 87 C88.8 85.8 91.8 82.8 93 74 Z" fill="url(#star-gold)" stroke="#d97706" stroke-width="0.9" stroke-linejoin="round"/>
+  </g>
+</svg>

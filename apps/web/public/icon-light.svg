@@ -16,6 +16,10 @@
       <stop offset="0%" stop-color="#34d399"/>
       <stop offset="100%" stop-color="#059669"/>
     </linearGradient>
+    <linearGradient id="star-gold" x1="80" y1="74" x2="106" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
     <linearGradient id="rim-light" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5"/>
       <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
@@ -28,5 +32,5 @@
   <rect x="53.5" y="26.5" width="21" height="57" rx="7.5" stroke="url(#rim-light)" stroke-width="1"/>
   <rect x="82" y="26" width="22" height="40" rx="8" fill="url(#bar3-light)"/>
   <rect x="82.5" y="26.5" width="21" height="39" rx="7.5" stroke="url(#rim-light)" stroke-width="1"/>
-  <path d="M93 74 C94.2 82.8 97.2 85.8 106 87 C97.2 88.2 94.2 91.2 93 100 C91.8 91.2 88.8 88.2 80 87 C88.8 85.8 91.8 82.8 93 74 Z" fill="#1e293b"/>
+  <path d="M93 74 C94.2 82.8 97.2 85.8 106 87 C97.2 88.2 94.2 91.2 93 100 C91.8 91.2 88.8 88.2 80 87 C88.8 85.8 91.8 82.8 93 74 Z" fill="url(#star-gold)" stroke="#d97706" stroke-width="0.9" stroke-linejoin="round"/>
 </svg>
