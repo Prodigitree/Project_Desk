@@ -1,21 +1,14 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Circle,
-  Columns3,
-  Plus,
-  Repeat,
   Search,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { AppSettings, ProjectGroup, Task } from "../lib/types";
-import { PRIORITY_META, RECURRENCE_LABELS, STATUS_META, resolveActorLabel } from "../lib/types";
-import { formatDateTimeInTz } from "../lib/time";
-import { RoundedSelect } from "./RoundedSelect";
+import { STATUS_META, resolveActorLabel } from "../lib/types";
+import { EntityAvatar } from "../lib/avatars";
 import type { Project, TaskPriority, TaskStatus } from "@project-desk/shared";
 
 interface TaskTableViewProps {
@@ -39,13 +32,20 @@ interface TaskTableViewProps {
 
 type GroupBy = "project" | "group" | "owner" | "status" | "none";
 type SortBy = "order" | "priority" | "updated" | "due";
-type StatusFilter = "open" | "all" | "inbox" | "in_progress" | "blocked" | "done";
+type StatusFilter = "open" | "all" | "blocked" | "done";
 
 const PRIORITY_RANK: Record<TaskPriority, number> = {
   p0: 0,
   p1: 1,
   p2: 2,
   p3: 3,
+};
+
+const PRIORITY_TEXT_CLS: Record<TaskPriority, string> = {
+  p0: "text-rose-600 font-bold dark:text-rose-400",
+  p1: "text-amber-600 font-semibold dark:text-amber-400",
+  p2: "text-desk-muted font-medium",
+  p3: "text-desk-muted/60",
 };
 
 const DENSITY_ROW_PY: Record<AppSettings["density"], string> = {
@@ -75,47 +75,54 @@ export function TaskTableView({
   const [groupBy, setGroupBy] = useState<GroupBy>("project");
   const [sortBy, setSortBy] = useState<SortBy>("order");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
-  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
-  const [ownerFilter, setOwnerFilter] = useState<string>("all");
+  const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
   const [query, setQuery] = useState("");
-  // Store explicitly COLLAPSED parent task IDs so depth 0 & 1 are expanded by default!
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
-  const [expandedSubtasks, setExpandedSubtasks] = useState<Record<string, boolean>>({});
-  const [colMenuOpen, setColMenuOpen] = useState(false);
-  const [visibleCols, setVisibleCols] = useState({
-    priority: true,
-    owner: true,
-    nextAction: true,
-    due: false,
-  });
-
-  // Inline quick add row state keyed by section key or parent task ID
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [quickDrafts, setQuickDrafts] = useState<Record<string, string>>({});
-  const [addingChildOf, setAddingChildOf] = useState<string | null>(null);
-  const [childDraft, setChildDraft] = useState("");
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, [viewMenuOpen]);
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
-  const ownerOptions = useMemo(() => {
-    const set = new Set<string>(settings.aiActors);
-    for (const t of tasks) {
-      if (t.owner_ai) set.add(t.owner_ai);
+  const resolveMemberMeta = (ownerId: string | null | undefined) => {
+    if (!ownerId) return { label: "", avatar: undefined, modelId: undefined };
+    const lower = ownerId.trim().toLowerCase();
+    if (lower === "human") {
+      return {
+        label: settings.humanDisplayName || "我",
+        avatar: settings.humanAvatar,
+        modelId: undefined,
+      };
     }
-    return Array.from(set);
-  }, [settings.aiActors, tasks]);
-
-  const toggleGroupFilter = (id: string) => {
-    setSelectedGroupIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    const member = (settings.aiMembers ?? []).find(
+      (m) =>
+        m.id.toLowerCase() === lower ||
+        m.aliases.some((a) => a.toLowerCase() === lower)
     );
+    return {
+      label: member?.label || resolveActorLabel(ownerId, settings.actorProfiles) || ownerId,
+      avatar: member?.avatar,
+      modelId: member?.modelId,
+    };
   };
 
   const sortTasks = (list: Task[]): Task[] => {
     return [...list].sort((a, b) => {
       if (sortBy === "priority") {
-        const pDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-        if (pDiff !== 0) return pDiff;
+        const diff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+        if (diff !== 0) return diff;
         return a.sort_order - b.sort_order;
       }
       if (sortBy === "due") {
@@ -136,27 +143,18 @@ export function TaskTableView({
     const q = query.trim().toLowerCase();
     return tasks.filter((t) => {
       if (statusFilter === "open" && t.status === "done") return false;
-      if (
-        statusFilter !== "open" &&
-        statusFilter !== "all" &&
-        t.status !== statusFilter
-      ) {
+      if (statusFilter === "blocked" && t.status !== "blocked" && !t.blocker.trim()) {
         return false;
       }
-      if (selectedGroupIds.length > 0 && !selectedGroupIds.includes(t.group_id)) {
-        return false;
-      }
-      if (ownerFilter !== "all") {
-        if (ownerFilter === "none") return !t.owner_ai;
-        if (t.owner_ai !== ownerFilter) return false;
-      }
+      if (statusFilter === "done" && t.status !== "done") return false;
+      if (selectedGroupId !== "all" && t.group_id !== selectedGroupId) return false;
       if (q) {
         const hay = `${t.title} ${t.next_action} ${t.blocker} ${t.owner_ai ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [tasks, statusFilter, selectedGroupIds, ownerFilter, query]);
+  }, [tasks, statusFilter, selectedGroupId, query]);
 
   const allParentIds = useMemo(() => {
     const set = new Set<string>();
@@ -172,9 +170,7 @@ export function TaskTableView({
     setCollapsedIds(next);
   };
 
-  const expandAll = () => {
-    setCollapsedIds({});
-  };
+  const expandAll = () => setCollapsedIds({});
 
   const sections = useMemo(() => {
     const buckets = new Map<
@@ -191,7 +187,8 @@ export function TaskTableView({
       }
     >();
 
-    const fallbackGroupId = selectedGroupIds[0] ?? groups[0]?.id ?? "";
+    const fallbackGroupId =
+      selectedGroupId !== "all" ? selectedGroupId : groups[0]?.id ?? "";
 
     const ensureBucket = (
       key: string,
@@ -231,8 +228,10 @@ export function TaskTableView({
         const p = t.project_id ? projectMap.get(t.project_id) : undefined;
         const key = p ? `p:${p.id}` : `g:${t.group_id}:none`;
         const label = p
-          ? `${g ? `${g.name} / ` : ""}${p.name}`
-          : `${g?.name ?? "未分组"} / 收集箱与未归类`;
+          ? selectedGroupId === "all" && g
+            ? `${g.name} / ${p.name}`
+            : p.name
+          : `${g?.name ?? "未分组"} · 收集箱`;
         ensureBucket(key, label, {
           color: g?.color,
           defaultGroupId: t.group_id,
@@ -245,14 +244,11 @@ export function TaskTableView({
           defaultGroupId: t.group_id,
         }).tasks.push(t);
       } else if (groupBy === "owner") {
-        const owner = t.owner_ai || "未分配";
-        ensureBucket(
-          `o:${owner}`,
-          t.owner_ai ? resolveActorLabel(t.owner_ai, settings.actorProfiles) : "未分配",
-          {
-            defaultOwnerAi: t.owner_ai,
-          }
-        ).tasks.push(t);
+        const ownerKey = t.owner_ai || "未分配";
+        const meta = resolveMemberMeta(t.owner_ai);
+        ensureBucket(`o:${ownerKey}`, meta.label || "未分配", {
+          defaultOwnerAi: t.owner_ai,
+        }).tasks.push(t);
       } else if (groupBy === "status") {
         ensureBucket(`s:${t.status}`, STATUS_META[t.status].label, {
           defaultStatus: t.status,
@@ -261,7 +257,8 @@ export function TaskTableView({
     }
 
     return Array.from(buckets.values());
-  }, [filteredTasks, groupBy, groupMap, projectMap, groups, selectedGroupIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredTasks, groupBy, groupMap, projectMap, groups, selectedGroupId, settings]);
 
   const buildTreeRows = (sectionTasks: Task[]): TreeRow[] => {
     const idSet = new Set(sectionTasks.map((t) => t.id));
@@ -274,7 +271,6 @@ export function TaskTableView({
       childrenMap.set(pKey, list);
     }
 
-    // Count all descendants from global tasks list for accurate progress rollup
     const allChildrenMap = new Map<string, Task[]>();
     for (const t of tasks) {
       if (!t.parent_id) continue;
@@ -318,9 +314,7 @@ export function TaskTableView({
     return rows;
   };
 
-  const rowPy = DENSITY_ROW_PY[settings.density];
-
-  const handleQuickAddRoot = async (
+  const handleQuickAdd = async (
     sectionKey: string,
     defaults: {
       group_id: string;
@@ -341,163 +335,35 @@ export function TaskTableView({
     setQuickDrafts((prev) => ({ ...prev, [sectionKey]: "" }));
   };
 
-  const handleAddChild = async (parent: Task) => {
-    const title = childDraft.trim();
-    if (!title || offline) return;
-    await onCreateTask({
-      group_id: parent.group_id,
-      project_id: parent.project_id,
-      parent_id: parent.id,
-      title,
-      status: "todo",
-    });
-    setChildDraft("");
-    setAddingChildOf(null);
-    setCollapsedIds((prev) => ({ ...prev, [parent.id]: false }));
-  };
+  const rowPy = DENSITY_ROW_PY[settings.density];
 
   return (
-    <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="desk-glass flex flex-col gap-3 rounded-2xl border border-desk-border p-3.5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="relative min-w-[200px] flex-1 max-w-sm">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-desk-muted" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索任务或卡点..."
-              className="w-full rounded-xl border border-desk-border bg-desk-surface py-1.5 pl-8 pr-3 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <button
-              onClick={expandAll}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              title="展开全部层级"
-            >
-              <ChevronsUpDown className="h-3.5 w-3.5" />
-              展开全部
-            </button>
-            <button
-              onClick={collapseAll}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              title="折叠全部子项，仅看主框架"
-            >
-              <ChevronsDownUp className="h-3.5 w-3.5" />
-              仅看主框架
-            </button>
-
-            <RoundedSelect
-              value={groupBy}
-              onChange={(v) => setGroupBy(v as GroupBy)}
-              options={[
-                { value: "project", label: "分组：按项目" },
-                { value: "group", label: "分组：按项目组" },
-                { value: "owner", label: "分组：按主责 AI" },
-                { value: "status", label: "分组：按状态" },
-                { value: "none", label: "分组：不分组" },
-              ]}
-            />
-
-            <RoundedSelect
-              value={statusFilter}
-              onChange={(v) => setStatusFilter(v as StatusFilter)}
-              options={[
-                { value: "open", label: "状态：未完成" },
-                { value: "all", label: "状态：全部" },
-                { value: "in_progress", label: "仅进行中" },
-                { value: "blocked", label: "仅已阻塞" },
-                { value: "inbox", label: "仅收集箱" },
-                { value: "done", label: "仅已完成" },
-              ]}
-            />
-
-            <RoundedSelect
-              value={ownerFilter}
-              onChange={setOwnerFilter}
-              options={[
-                { value: "all", label: "AI：全部" },
-                { value: "none", label: "未分配" },
-                ...ownerOptions.map((o) => ({
-                  value: o,
-                  label: resolveActorLabel(o, settings.actorProfiles),
-                })),
-              ]}
-            />
-
-            <RoundedSelect
-              value={sortBy}
-              onChange={(v) => setSortBy(v as SortBy)}
-              options={[
-                { value: "order", label: "排序：框架顺序" },
-                { value: "priority", label: "排序：优先级" },
-                { value: "updated", label: "排序：最近更新" },
-                { value: "due", label: "排序：截止时间" },
-              ]}
-            />
-
-            <div className="relative">
-              <button
-                onClick={() => setColMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <Columns3 className="h-3.5 w-3.5" />
-                列
-              </button>
-              {colMenuOpen && (
-                <div className="absolute right-0 top-9 z-20 w-40 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-                  {(
-                    [
-                      ["priority", "优先级"],
-                      ["owner", "主责 AI"],
-                      ["nextAction", "下一步 / 卡点"],
-                      ["due", "截止 / 重复"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label
-                      key={key}
-                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={visibleCols[key]}
-                        onChange={() =>
-                          setVisibleCols((prev) => ({ ...prev, [key]: !prev[key] }))
-                        }
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Project group pills */}
+    <div className="mx-auto max-w-5xl space-y-4">
+      {/* Single-Row Clean Toolbar (Group Filter First!) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
-            onClick={() => setSelectedGroupIds([])}
+            type="button"
+            onClick={() => setSelectedGroupId("all")}
             className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-              selectedGroupIds.length === 0
-                ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+              selectedGroupId === "all"
+                ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                : "bg-desk-surfaceMuted text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
             }`}
           >
-            全部项目组
+            全部
           </button>
           {groups.map((g) => {
-            const active = selectedGroupIds.includes(g.id);
+            const active = selectedGroupId === g.id;
             return (
               <button
                 key={g.id}
-                onClick={() => toggleGroupFilter(g.id)}
+                type="button"
+                onClick={() => setSelectedGroupId(g.id)}
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
                   active
-                    ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                    : "bg-slate-50 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-slate-800/60 dark:text-slate-300 dark:ring-slate-700"
+                    ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                    : "bg-desk-surfaceMuted text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
                 }`}
               >
                 <span
@@ -508,374 +374,328 @@ export function TaskTableView({
               </button>
             );
           })}
-          <span className="ml-auto text-[11px] text-slate-400">
-            共 {filteredTasks.length} 条记录
-          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-desk-muted" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索任务…"
+              className="w-40 rounded-xl border border-desk-border bg-desk-surface py-1.5 pl-8 pr-3 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 sm:w-48"
+            />
+          </div>
+
+          <div className="inline-flex items-center rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
+            {(
+              [
+                { id: "open", label: "未完成" },
+                { id: "all", label: "全部" },
+                { id: "blocked", label: "阻塞" },
+                { id: "done", label: "已完成" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setStatusFilter(opt.id)}
+                className={`rounded-lg px-2.5 py-1 text-xs transition ${
+                  statusFilter === opt.id
+                    ? "bg-desk-surface font-semibold text-desk-ink shadow-sm ring-1 ring-desk-border"
+                    : "text-desk-muted hover:text-desk-ink"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Compact View Options Popover */}
+          <div ref={viewMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setViewMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-xl border border-desk-border bg-desk-surface px-2.5 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-surfaceMuted"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-desk-muted" />
+              视图
+            </button>
+            {viewMenuOpen && (
+              <div className="absolute right-0 top-10 z-30 w-52 space-y-3 rounded-2xl border border-desk-border bg-desk-surface p-3 shadow-xl">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-desk-muted">分组方式</div>
+                  <div className="grid grid-cols-2 gap-1 text-xs">
+                    {(
+                      [
+                        { id: "project", label: "按项目" },
+                        { id: "group", label: "按项目组" },
+                        { id: "owner", label: "按负责人" },
+                        { id: "status", label: "按状态" },
+                        { id: "none", label: "不分组" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setGroupBy(opt.id)}
+                        className={`rounded-lg px-2 py-1 text-left transition ${
+                          groupBy === opt.id
+                            ? "bg-desk-accent text-desk-accentFg font-semibold"
+                            : "bg-desk-surfaceMuted/60 text-desk-muted hover:text-desk-ink"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1 border-t border-desk-border pt-2.5">
+                  <div className="text-[11px] font-semibold text-desk-muted">排序</div>
+                  <div className="grid grid-cols-2 gap-1 text-xs">
+                    {(
+                      [
+                        { id: "order", label: "框架顺序" },
+                        { id: "priority", label: "优先级" },
+                        { id: "updated", label: "最近更新" },
+                        { id: "due", label: "截止时间" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSortBy(opt.id)}
+                        className={`rounded-lg px-2 py-1 text-left transition ${
+                          sortBy === opt.id
+                            ? "bg-desk-accent text-desk-accentFg font-semibold"
+                            : "bg-desk-surfaceMuted/60 text-desk-muted hover:text-desk-ink"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 border-t border-desk-border pt-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      expandAll();
+                      setViewMenuOpen(false);
+                    }}
+                    className="flex-1 rounded-lg border border-desk-border bg-desk-surfaceMuted/60 py-1 text-desk-ink hover:bg-desk-surfaceMuted"
+                  >
+                    全部展开
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      collapseAll();
+                      setViewMenuOpen(false);
+                    }}
+                    className="flex-1 rounded-lg border border-desk-border bg-desk-surfaceMuted/60 py-1 text-desk-ink hover:bg-desk-surfaceMuted"
+                  >
+                    全部折叠
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Hierarchical Sections */}
-      {sections.map((section) => {
-        const treeRows = buildTreeRows(section.tasks);
-        return (
-          <section
-            key={section.key}
-            className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
-          >
-            <div className="flex items-center justify-between border-b border-desk-border bg-desk-surfaceMuted/80 px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                {section.color && (
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: section.color }}
-                  />
-                )}
-                <h3 className="text-sm font-bold text-desk-ink">
-                  {section.label}
-                </h3>
-                <span className="rounded-full bg-desk-bg px-2 py-0.5 text-[11px] font-medium text-desk-muted ring-1 ring-desk-border/70">
-                  {section.tasks.length}
-                </span>
-              </div>
-            </div>
+      {/* Grouped Minimalist Task Lists */}
+      {sections.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-desk-border py-14 text-center text-xs text-desk-muted">
+          没有符合条件的任务
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {sections.map((section) => {
+            const treeRows = buildTreeRows(section.tasks);
+            return (
+              <section
+                key={section.key}
+                className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
+              >
+                <div className="flex items-center justify-between border-b border-desk-border bg-desk-surfaceMuted/60 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    {section.color && (
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: section.color }}
+                      />
+                    )}
+                    <h3 className="text-xs font-bold text-desk-ink">{section.label}</h3>
+                    <span className="text-xs tabular-nums text-desk-muted">
+                      {section.tasks.length}
+                    </span>
+                  </div>
+                </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-100 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    <th className="w-10 px-3 py-2 text-center">完成</th>
-                    <th className="min-w-[300px] px-3 py-2">层级与任务内容</th>
-                    <th className="w-28 px-2 py-2">状态</th>
-                    {visibleCols.owner && <th className="w-32 px-2 py-2">主责 AI</th>}
-                    {visibleCols.priority && <th className="w-20 px-2 py-2">优先级</th>}
-                    {visibleCols.nextAction && <th className="min-w-[240px] px-3 py-2">下一步 / 卡点</th>}
-                    {visibleCols.due && <th className="w-28 px-2 py-2">截止 / 重复</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                <div className="divide-y divide-desk-border/70">
                   {treeRows.map(({ task, depth, hasChildren, descTotal, descDone }) => {
                     const isDone = task.status === "done";
                     const isCollapsed = Boolean(collapsedIds[task.id]);
-                    const hasSubChecklist = task.subtasks.length > 0;
-                    const subOpen = Boolean(expandedSubtasks[task.id]);
-
-                    const rowBg =
-                      depth === 0 && (hasChildren || descTotal > 0)
-                        ? "bg-slate-50/90 dark:bg-slate-800/45"
-                        : depth === 1 && (hasChildren || descTotal > 0)
-                          ? "bg-slate-50/40 dark:bg-slate-800/20"
-                          : "hover:bg-slate-50/70 dark:hover:bg-slate-800/30";
-
-                    const indentPx = depth === 0 ? 0 : depth === 1 ? 24 : 24 + (depth - 1) * 24;
+                    const isBlocked =
+                      !isDone && (task.status === "blocked" || Boolean(task.blocker.trim()));
+                    const stMeta = STATUS_META[task.status];
+                    const owner = resolveMemberMeta(task.owner_ai);
+                    const dueShort = task.due_at ? task.due_at.slice(5, 10) : "";
 
                     return (
                       <Fragment key={task.id}>
-                        <tr className={`group transition ${rowBg}`}>
-                          <td className={`px-3 text-center ${rowPy}`}>
+                        <div
+                          className={`group flex items-center justify-between gap-3 px-3.5 transition hover:bg-desk-surfaceMuted/50 ${rowPy}`}
+                          style={depth > 0 ? { paddingLeft: `${depth * 24 + 14}px` } : undefined}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            {hasChildren ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCollapsedIds((prev) => ({
+                                    ...prev,
+                                    [task.id]: !prev[task.id],
+                                  }));
+                                }}
+                                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-desk-muted hover:bg-desk-surfaceMuted hover:text-desk-ink"
+                              >
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            ) : depth > 0 ? (
+                              <span className="w-3 shrink-0 text-xs text-desk-border">└</span>
+                            ) : (
+                              <span className="w-4 shrink-0" />
+                            )}
+
                             <button
+                              type="button"
                               disabled={offline}
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 void onUpdateTask(task.id, {
                                   status: isDone ? "todo" : "done",
-                                })
-                              }
-                              className="inline-flex items-center justify-center text-slate-300 transition hover:text-emerald-600 disabled:cursor-not-allowed"
+                                });
+                              }}
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition disabled:cursor-not-allowed ${
+                                isDone
+                                  ? "border-emerald-500 bg-emerald-500 text-white"
+                                  : "border-desk-border hover:border-emerald-500"
+                              }`}
+                              title={isDone ? "标记未完成" : "标记完成"}
                             >
-                              {isDone ? (
-                                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white">
-                                  <Check className="h-2.5 w-2.5" />
-                                </span>
-                              ) : (
-                                <Circle className="h-4 w-4" />
-                              )}
+                              {isDone && <Check className="h-2.5 w-2.5" />}
                             </button>
-                          </td>
 
-                          <td className={`px-3 ${rowPy}`}>
-                            <div
-                              className="flex items-center gap-1.5"
-                              style={{ paddingLeft: `${indentPx}px` }}
+                            <button
+                              type="button"
+                              onClick={() => onSelectTask(task)}
+                              className={`min-w-0 truncate text-left text-sm transition hover:text-sky-600 dark:hover:text-sky-400 ${
+                                isDone
+                                  ? "text-desk-muted line-through opacity-60"
+                                  : depth === 0 && descTotal > 0
+                                    ? "font-semibold text-desk-ink"
+                                    : "font-medium text-desk-ink"
+                              }`}
                             >
-                              {depth > 0 && (
-                                <span className="mr-0.5 text-xs text-slate-300 dark:text-slate-600">
-                                  └
-                                </span>
-                              )}
+                              {task.title}
+                            </button>
 
-                              {hasChildren || hasSubChecklist ? (
-                                <button
-                                  onClick={() => {
-                                    if (hasChildren) {
-                                      setCollapsedIds((prev) => ({
-                                        ...prev,
-                                        [task.id]: !prev[task.id],
-                                      }));
-                                    } else {
-                                      setExpandedSubtasks((prev) => ({
-                                        ...prev,
-                                        [task.id]: !prev[task.id],
-                                      }));
-                                    }
-                                  }}
-                                  className="rounded p-0.5 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
-                                >
-                                  {(hasChildren ? !isCollapsed : subOpen) ? (
-                                    <ChevronDown className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <ChevronRight className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              ) : (
-                                <span className="w-4 shrink-0" />
-                              )}
+                            {descTotal > 0 && (
+                              <span className="shrink-0 rounded-full bg-desk-surfaceMuted px-1.5 py-0.5 text-[10px] tabular-nums text-desk-muted ring-1 ring-desk-border">
+                                {descDone}/{descTotal}
+                              </span>
+                            )}
 
-                              <button
-                                onClick={() => onSelectTask(task)}
-                                className={`text-left hover:text-sky-600 dark:hover:text-sky-400 ${
-                                  isDone
-                                    ? "text-slate-400 line-through"
-                                    : depth === 0 && (hasChildren || descTotal > 0)
-                                      ? "text-[14px] font-bold text-slate-900 dark:text-slate-50"
-                                      : depth === 1 && (hasChildren || descTotal > 0)
-                                        ? "text-[13.5px] font-semibold text-slate-800 dark:text-slate-100"
-                                        : "text-[13px] font-normal text-slate-700 dark:text-slate-200"
-                                }`}
-                              >
-                                {task.title}
-                              </button>
+                            {isBlocked && (
+                              <span className="shrink-0 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/60">
+                                阻塞
+                              </span>
+                            )}
+                          </div>
 
-                              {descTotal > 0 && (
-                                <span className="shrink-0 rounded-full bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">
-                                  {descDone}/{descTotal}
-                                </span>
-                              )}
-
-                              {!offline && (
-                                <button
-                                  onClick={() => {
-                                    setAddingChildOf(task.id);
-                                    setChildDraft("");
-                                  }}
-                                  title="在此项下新增子项"
-                                  className="ml-1 inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 opacity-0 transition hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 dark:hover:bg-slate-700 dark:hover:text-slate-200"
-                                >
-                                  <Plus className="h-2.5 w-2.5" />
-                                  子项
-                                </button>
-                              )}
-                            </div>
-                          </td>
-
-                          <td className={`px-2 ${rowPy}`}>
-                            <RoundedSelect
-                              size="xs"
-                              disabled={offline}
-                              value={task.status}
-                              onChange={(v) =>
-                                void onUpdateTask(task.id, {
-                                  status: v as TaskStatus,
-                                })
-                              }
-                              buttonClassName={`border-transparent shadow-none ${STATUS_META[task.status].badge}`}
-                              options={[
-                                { value: "inbox", label: "收集箱" },
-                                { value: "todo", label: "待办" },
-                                { value: "in_progress", label: "进行中" },
-                                { value: "blocked", label: "已阻塞" },
-                                { value: "review", label: "待验收" },
-                                { value: "done", label: "已完成" },
-                              ]}
-                            />
-                          </td>
-
-                          {visibleCols.owner && (
-                            <td className={`px-2 ${rowPy}`}>
-                              <RoundedSelect
-                                size="xs"
-                                className="w-full"
-                                disabled={offline}
-                                value={task.owner_ai ?? ""}
-                                onChange={(v) =>
-                                  void onUpdateTask(task.id, {
-                                    owner_ai: v || null,
-                                  })
-                                }
-                                buttonClassName="border-transparent bg-transparent text-slate-700 shadow-none hover:border-slate-200 dark:text-slate-300 dark:hover:border-slate-700"
-                                options={[
-                                  { value: "", label: "-" },
-                                  ...ownerOptions.map((o) => ({
-                                    value: o,
-                                    label: resolveActorLabel(o, settings.actorProfiles),
-                                  })),
-                                ]}
-                              />
-                            </td>
-                          )}
-
-                          {visibleCols.priority && (
-                            <td className={`px-2 ${rowPy}`}>
-                              <RoundedSelect
-                                size="xs"
-                                disabled={offline}
-                                value={task.priority}
-                                onChange={(v) =>
-                                  void onUpdateTask(task.id, {
-                                    priority: v as TaskPriority,
-                                  })
-                                }
-                                buttonClassName={`border-transparent shadow-none ${PRIORITY_META[task.priority].badge}`}
-                                options={[
-                                  { value: "p0", label: "P0" },
-                                  { value: "p1", label: "P1" },
-                                  { value: "p2", label: "P2" },
-                                  { value: "p3", label: "P3" },
-                                ]}
-                              />
-                            </td>
-                          )}
-
-                          {visibleCols.nextAction && (
-                            <td className={`px-3 text-xs ${rowPy}`}>
-                              {task.blocker ? (
-                                <div className="flex items-start gap-1 text-rose-600 dark:text-rose-400">
-                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                  <span>{task.blocker}</span>
-                                </div>
-                              ) : (
-                                <span className="text-slate-500 dark:text-slate-400">
-                                  {task.next_action || ""}
-                                </span>
-                              )}
-                            </td>
-                          )}
-
-                          {visibleCols.due && (
-                            <td className={`px-2 text-[11px] text-slate-500 dark:text-slate-400 ${rowPy}`}>
-                              {task.due_at ? formatDateTimeInTz(task.due_at, settings.timeZone, "short") : ""}
-                              {task.recurrence_rule && (
-                                <span className="ml-1 inline-flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
-                                  <Repeat className="h-2.5 w-2.5" />
-                                  {RECURRENCE_LABELS[task.recurrence_rule] ?? task.recurrence_rule}
-                                </span>
-                              )}
-                            </td>
-                          )}
-                        </tr>
-
-                        {/* Inline child creation row */}
-                        {addingChildOf === task.id && !offline && (
-                          <tr className="bg-sky-50/50 dark:bg-sky-950/20">
-                            <td />
-                            <td colSpan={6} className="px-3 py-1.5">
-                              <form
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  void handleAddChild(task);
-                                }}
-                                className="flex items-center gap-2"
-                                style={{ paddingLeft: `${indentPx + 24}px` }}
-                              >
-                                <span className="text-xs text-sky-500">└</span>
-                                <input
-                                  autoFocus
-                                  value={childDraft}
-                                  onChange={(e) => setChildDraft(e.target.value)}
-                                  placeholder="添加子项..."
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Escape") setAddingChildOf(null);
-                                  }}
-                                  className="flex-1 rounded border border-sky-300 bg-white px-2.5 py-1 text-xs outline-none dark:border-sky-800 dark:bg-slate-900"
-                                />
-                                <button
-                                  type="submit"
-                                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] text-white dark:bg-sky-500 dark:text-slate-950"
-                                >
-                                  保存
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setAddingChildOf(null)}
-                                  className="text-[11px] text-slate-500"
-                                >
-                                  取消
-                                </button>
-                              </form>
-                            </td>
-                          </tr>
-                        )}
-
-                        {/* Checklist subtasks */}
-                        {subOpen &&
-                          task.subtasks.map((sub) => (
-                            <tr
-                              key={`${task.id}:${sub.id}`}
-                              className="bg-slate-50/50 text-xs dark:bg-slate-900/30"
+                          <button
+                            type="button"
+                            onClick={() => onSelectTask(task)}
+                            className="flex shrink-0 items-center gap-3 text-xs"
+                          >
+                            <span
+                              className={`w-6 text-right uppercase tabular-nums ${PRIORITY_TEXT_CLS[task.priority]}`}
                             >
-                              <td className="px-3 py-1.5 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={sub.done}
-                                  disabled={offline}
-                                  onChange={() => {
-                                    const nextSubs = task.subtasks.map((x) =>
-                                      x.id === sub.id ? { ...x, done: !x.done } : x
-                                    );
-                                    void onUpdateTask(task.id, { subtasks: nextSubs });
-                                  }}
-                                />
-                              </td>
-                              <td colSpan={6} className="px-3 py-1.5">
-                                <span
-                                  style={{ paddingLeft: `${indentPx + 24}px` }}
-                                  className={
-                                    sub.done
-                                      ? "block text-slate-400 line-through"
-                                      : "block text-slate-600 dark:text-slate-300"
-                                  }
-                                >
-                                  □ {sub.title}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
+                              {task.priority}
+                            </span>
+
+                            <span className="hidden w-16 items-center gap-1.5 text-desk-muted sm:inline-flex">
+                              <span className={`h-1.5 w-1.5 rounded-full ${stMeta.dot}`} />
+                              {stMeta.label}
+                            </span>
+
+                            <span className="hidden w-24 items-center justify-end gap-1.5 text-desk-muted md:inline-flex">
+                              {task.owner_ai ? (
+                                <>
+                                  <EntityAvatar
+                                    hint={{
+                                      id: task.owner_ai,
+                                      label: owner.label,
+                                      avatar: owner.avatar,
+                                      modelId: owner.modelId,
+                                    }}
+                                    settings={settings}
+                                    size="xs"
+                                  />
+                                  <span className="truncate">{owner.label}</span>
+                                </>
+                              ) : (
+                                <span className="text-desk-muted/50">—</span>
+                              )}
+                            </span>
+
+                            <span className="w-11 text-right tabular-nums text-desk-muted">
+                              {dueShort}
+                            </span>
+                          </button>
+                        </div>
                       </Fragment>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
 
-            {!offline && section.defaultGroupId && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleQuickAddRoot(section.key, {
-                    group_id: section.defaultGroupId,
-                    project_id: section.defaultProjectId,
-                    owner_ai: section.defaultOwnerAi,
-                    status: section.defaultStatus,
-                  });
-                }}
-                className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/40 px-4 py-2 dark:border-slate-800 dark:bg-slate-900/40"
-              >
-                <Plus className="h-3.5 w-3.5 text-slate-400" />
-                <input
-                  value={quickDrafts[section.key] ?? ""}
-                  onChange={(e) =>
-                    setQuickDrafts((prev) => ({ ...prev, [section.key]: e.target.value }))
-                  }
-                  placeholder="新建任务..."
-                  className="flex-1 bg-transparent text-xs outline-none placeholder:text-slate-400"
-                />
-              </form>
-            )}
-          </section>
-        );
-      })}
-
-      {sections.length === 0 && (
-        <div className="rounded-xl border border-dashed border-slate-300 py-14 text-center text-sm text-slate-400 dark:border-slate-700">
-          没有符合筛选条件的任务
+                  <div className="px-3.5 py-2">
+                    <input
+                      type="text"
+                      disabled={offline}
+                      value={quickDrafts[section.key] ?? ""}
+                      onChange={(e) =>
+                        setQuickDrafts((prev) => ({
+                          ...prev,
+                          [section.key]: e.target.value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          void handleQuickAdd(section.key, {
+                            group_id: section.defaultGroupId,
+                            project_id: section.defaultProjectId,
+                            owner_ai: section.defaultOwnerAi,
+                            status: section.defaultStatus,
+                          });
+                        }
+                      }}
+                      placeholder="+ 添加任务，回车创建…"
+                      className="w-full bg-transparent pl-8 text-xs text-desk-ink placeholder:text-desk-muted/70 outline-none disabled:cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
     </div>

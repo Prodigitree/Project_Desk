@@ -2125,3 +2125,182 @@ collabRouter.post("/stream", async (c) => {
     },
   });
 });
+
+// =========================================================================
+// v0.24.0 Real Online Ping (Members, Router Pools & IM Channels)
+// =========================================================================
+
+type PingStatus = "online" | "offline" | "unconfigured";
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 3000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+collabRouter.post("/ping", async (c) => {
+  const db = c.env.DB;
+  const settings = await loadAppSettingsFromDb(db);
+
+  let rawSettings: Record<string, unknown> = {};
+  try {
+    const row = (await db
+      .prepare(`SELECT value_json FROM user_settings WHERE key = 'default'`)
+      .first()) as { value_json?: string } | null;
+    if (row?.value_json) {
+      rawSettings = JSON.parse(String(row.value_json)) as Record<string, unknown>;
+    }
+  } catch {
+    rawSettings = {};
+  }
+
+  const pools: Record<string, PingStatus> = {};
+  await Promise.all(
+    settings.aiPools.map(async (pool) => {
+      const baseUrl = (pool.baseUrl ?? "").trim();
+      const apiKey = (pool.apiKey ?? "").trim();
+      if (!baseUrl || !apiKey) {
+        pools[pool.id] = "unconfigured";
+        return;
+      }
+      try {
+        const res = await fetchWithTimeout(
+          `${resolveApiBaseUrl(baseUrl)}/models`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              Accept: "application/json",
+            },
+          },
+          3000
+        );
+        pools[pool.id] = res.ok ? "online" : "offline";
+      } catch {
+        pools[pool.id] = "offline";
+      }
+    })
+  );
+
+  // Check local daemon / non-web device heartbeat within 15 minutes
+  let localOnline = false;
+  try {
+    const devRow = (await db
+      .prepare(
+        `SELECT MAX(last_active_at) AS last_seen FROM device_preferences WHERE platform != 'web'`
+      )
+      .first()) as { last_seen?: string | null } | null;
+    if (devRow?.last_seen) {
+      const ageMs = Date.now() - Date.parse(String(devRow.last_seen));
+      localOnline = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 15 * 60_000;
+    }
+  } catch {
+    localOnline = false;
+  }
+
+  const members: Record<string, PingStatus> = {};
+  for (const m of settings.aiMembers) {
+    if (m.transport === "openai_api") {
+      if (m.poolId && m.poolId in pools) {
+        members[m.id] = pools[m.poolId];
+      } else {
+        const cfg = resolveMemberOpenAiConfig(m, settings);
+        if (!cfg.endpoint || !cfg.apiKey) {
+          members[m.id] = "unconfigured";
+        } else {
+          try {
+            const res = await fetchWithTimeout(
+              `${resolveApiBaseUrl(cfg.endpoint)}/models`,
+              {
+                method: "GET",
+                headers: {
+                  Authorization: `Bearer ${cfg.apiKey}`,
+                  Accept: "application/json",
+                },
+              },
+              3000
+            );
+            members[m.id] = res.ok ? "online" : "offline";
+          } catch {
+            members[m.id] = "offline";
+          }
+        }
+      }
+    } else if (m.transport === "bot_webhook") {
+      members[m.id] = (m.webhookUrl ?? "").trim() ? "online" : "unconfigured";
+    } else if (m.transport === "mcp_remote") {
+      members[m.id] = "online";
+    } else {
+      members[m.id] = localOnline ? "online" : "offline";
+    }
+  }
+
+  // Feishu real token probe
+  const feishuAppId =
+    (typeof rawSettings.feishuAppId === "string" && rawSettings.feishuAppId.trim()) ||
+    c.env.FEISHU_APP_ID ||
+    "";
+  const feishuAppSecret =
+    (typeof rawSettings.feishuAppSecret === "string" &&
+      rawSettings.feishuAppSecret.trim()) ||
+    c.env.FEISHU_APP_SECRET ||
+    "";
+  let feishuStatus: PingStatus = "unconfigured";
+  if (feishuAppId && feishuAppSecret) {
+    try {
+      const res = await fetchWithTimeout(
+        "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            app_id: feishuAppId,
+            app_secret: feishuAppSecret,
+          }),
+        },
+        3000
+      );
+      const data = (await res.json().catch(() => ({}))) as { code?: number };
+      feishuStatus = res.ok && data.code === 0 ? "online" : "offline";
+    } catch {
+      feishuStatus = "offline";
+    }
+  }
+
+  // WeChat ClawBot: check recent relay activity within 24h
+  let wechatStatus: PingStatus = "offline";
+  try {
+    const wxRow = (await db
+      .prepare(
+        `SELECT created_at FROM collab_messages WHERE source = 'wechat' ORDER BY created_at DESC LIMIT 1`
+      )
+      .first()) as { created_at?: string | null } | null;
+    if (wxRow?.created_at) {
+      const ageMs = Date.now() - Date.parse(String(wxRow.created_at));
+      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 24 * 60 * 60_000) {
+        wechatStatus = "online";
+      }
+    }
+  } catch {
+    wechatStatus = "offline";
+  }
+
+  return c.json({
+    ok: true,
+    checked_at: nowIso(),
+    members,
+    pools,
+    channels: {
+      feishu: feishuStatus,
+      wechat: wechatStatus,
+    },
+  });
+});

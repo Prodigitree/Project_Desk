@@ -5,7 +5,7 @@ export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
     id: "antigravity",
     label: "Antigravity",
     role: "全能执行",
-    aliases: ["ag"],
+    aliases: ["anti", "ag"],
     enabled: true,
     runtime: "local",
     transport: "mcp_stdio",
@@ -23,9 +23,9 @@ export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
   },
   {
     id: "devin",
-    label: "Devin",
+    label: "Claude",
     role: "架构审校",
-    aliases: ["chief", "chief-of-staff", "claude"],
+    aliases: ["devin", "chief", "chief-of-staff"],
     enabled: true,
     runtime: "cloud",
     transport: "bot_webhook",
@@ -46,10 +46,10 @@ export const DEFAULT_AI_MEMBERS: AiMemberProfile[] = [
 ];
 
 const DEFAULT_ACTOR_PROFILES: ActorProfile[] = [
-  { id: "antigravity", label: "Antigravity", aliases: ["ag"] },
+  { id: "antigravity", label: "Antigravity", aliases: ["anti", "ag"] },
   { id: "gemini", label: "Gemini", aliases: [] },
   { id: "codex", label: "Codex", aliases: ["chatgpt", "gpt"] },
-  { id: "devin", label: "Devin", aliases: ["chief", "claude"] },
+  { id: "devin", label: "Claude", aliases: ["devin", "chief", "chief-of-staff"] },
   { id: "deepseek", label: "DeepSeek", aliases: ["ds"] },
   { id: "human", label: "我自己", aliases: [] },
 ];
@@ -178,6 +178,8 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     defaultLeaveNote: settings.defaultLeaveNote,
     aiMembers: settings.aiMembers,
     aiPools: settings.aiPools,
+    humanDisplayName: settings.humanDisplayName || "我自己",
+    humanAvatar: settings.humanAvatar || "",
     triageModelMemberId: settings.triageModelMemberId,
     imIngestMode: settings.imIngestMode,
     imAutoDispatchMentions: settings.imAutoDispatchMentions,
@@ -253,6 +255,14 @@ export function mergeCloudSettings(
         : local.defaultLeaveNote,
     aiMembers: members,
     aiPools: pools,
+    humanDisplayName:
+      typeof cloud.humanDisplayName === "string"
+        ? cloud.humanDisplayName
+        : local.humanDisplayName,
+    humanAvatar:
+      typeof cloud.humanAvatar === "string"
+        ? cloud.humanAvatar
+        : local.humanAvatar,
     triageModelMemberId:
       typeof cloud.triageModelMemberId === "string"
         ? cloud.triageModelMemberId
@@ -338,6 +348,8 @@ export function loadSettings(): AppSettings {
     quietHoursEnd: "08:00",
     aiMembers: DEFAULT_AI_MEMBERS,
     aiPools: [],
+    humanDisplayName: "我自己",
+    humanAvatar: "",
     triageModelMemberId: "",
     imIngestMode: "triage_confirm",
     imAutoDispatchMentions: true,

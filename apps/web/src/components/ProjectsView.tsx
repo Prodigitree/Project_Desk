@@ -175,6 +175,7 @@ export function ProjectsView({
   onCopySnapshot,
 }: ProjectsViewProps) {
   const [activeTab, setActiveTab] = useState<"projects" | "memories">("projects");
+  const [selectedGroupTab, setSelectedGroupTab] = useState<string>("auto");
 
   // Group / Project state
   const [showGroupForm, setShowGroupForm] = useState(false);
@@ -454,7 +455,58 @@ export function ProjectsView({
             </div>
           )}
 
-          {groups.map((g) => {
+          {groups.length > 0 && (() => {
+            const effectiveGroupId =
+              selectedGroupTab === "auto"
+                ? (groups.find((g) => projects.some((p) => p.group_id === g.id))?.id ?? groups[0].id)
+                : selectedGroupTab;
+            const visibleGroups =
+              effectiveGroupId === "all"
+                ? groups
+                : groups.filter((g) => g.id === effectiveGroupId);
+
+            return (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+                  {groups.map((g) => {
+                    const count = projects.filter((p) => p.group_id === g.id).length;
+                    const active = effectiveGroupId === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setSelectedGroupTab(g.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                          active
+                            ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                            : "bg-desk-surface text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
+                        }`}
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: active ? "currentColor" : g.color || "#64748b" }}
+                        />
+                        {g.name}
+                        <span className={`text-[10px] tabular-nums ${active ? "opacity-80" : "text-desk-muted"}`}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupTab("all")}
+                    className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                      effectiveGroupId === "all"
+                        ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                        : "bg-desk-surfaceMuted text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
+                    }`}
+                  >
+                    全部 ({projects.length})
+                  </button>
+                </div>
+
+                {visibleGroups.map((g) => {
             const gProjects = projects.filter((p) => p.group_id === g.id);
             return (
               <section key={g.id} className="space-y-3">
@@ -685,9 +737,9 @@ export function ProjectsView({
                         </form>
                       ) : (
                         p.brief && (
-                          <p className="mt-3 text-xs leading-relaxed text-desk-muted">
-                            {p.brief}
-                          </p>
+                          <div className="mt-3 rounded-xl border border-desk-border/60 bg-desk-surfaceMuted/35 px-3 py-2.5">
+                            {renderReadableMemoryContent(p.brief)}
+                          </div>
                         )
                       )}
 
@@ -760,14 +812,17 @@ export function ProjectsView({
                           </form>
                         )}
 
-                        <ul className="space-y-1.5">
+                        <ul className="space-y-2">
                           {p.decisions.map((d) => (
                             <li
                               key={d.id}
-                              className="rounded-xl bg-desk-surfaceMuted/70 px-3 py-2 text-xs leading-relaxed"
+                              className="space-y-1 rounded-xl border border-desk-border/60 bg-desk-surfaceMuted/50 px-3.5 py-2.5 text-xs leading-relaxed"
                             >
-                              <span className="font-semibold text-desk-ink">{d.title}：</span>
-                              <span className="text-desk-muted">{d.decision}</span>
+                              <div className="font-semibold text-desk-ink">{d.title}</div>
+                              <div className="text-desk-ink/85">{d.decision}</div>
+                              {d.rationale && (
+                                <div className="text-[11px] text-desk-muted">{d.rationale}</div>
+                              )}
                             </li>
                           ))}
                           {p.decisions.length === 0 && (
@@ -786,6 +841,9 @@ export function ProjectsView({
               </section>
             );
           })}
+              </div>
+            );
+          })()}
         </div>
       )}
 

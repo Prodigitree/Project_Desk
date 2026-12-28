@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CollabDispatchStatus,
   CollabMessage,
+  CollabPingResponse,
   CollabSource,
   CollabStage,
   CollabVerdict,
@@ -423,6 +424,22 @@ export function createApiClient(settings: AppSettings) {
       }>("/api/v1/collab/models", {
         method: "POST",
         body: input ?? {},
+      }),
+
+    pingCollabStatus: () =>
+      reqJson<CollabPingResponse>("/api/v1/collab/ping", {
+        method: "POST",
+        body: {},
+      }),
+
+    uploadMediaBase64: (input: {
+      name: string;
+      mime: string;
+      data_base64: string;
+    }) =>
+      reqJson<{ ok: boolean; id: string; url: string }>("/api/v1/media", {
+        method: "POST",
+        body: input,
       }),
 
     dispatchDevinSession: (input: {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   ChevronLeft,
@@ -7,14 +7,15 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  X,
 } from "lucide-react";
 import type { AppSettings, DayInfo, ScheduleEvent } from "../lib/types";
 import { EVENT_TYPE_LABELS } from "../lib/types";
 import {
+  dateTimeLocalInTzToIso,
   formatDateTimeInTz,
   formatWeekdayZh,
   todayYmdInTz,
-  dateTimeLocalInTzToIso,
 } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { EventType, OverrideDayType } from "@project-desk/shared";
@@ -63,11 +64,32 @@ function toYmd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function startOfWeek(d: Date, weekStartsOn: 1 | 0): Date {
-  const out = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const diff = (out.getDay() - weekStartsOn + 7) % 7;
-  out.setDate(out.getDate() - diff);
-  return out;
+function addDays(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + delta);
+  return toYmd(dt);
+}
+
+function startOfWeekYmd(ymd: string, weekStartsOn: 1 | 0): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  const diff = (dt.getDay() - weekStartsOn + 7) % 7;
+  dt.setDate(dt.getDate() - diff);
+  return toYmd(dt);
+}
+
+function formatCleanDayLabel(d: DayInfo): string {
+  const raw = (d.label || "").trim();
+  if (!raw || raw === "工作日") return "";
+  // Remove redundant "请假（请假）" -> "请假"
+  const parenMatch = raw.match(/^(.+?)[（(](.+?)[）)]$/);
+  if (parenMatch) {
+    const head = parenMatch[1].trim();
+    const note = parenMatch[2].trim();
+    if (!note || note === head) return head;
+    return `${head} · ${note}`;
+  }
+  return raw;
 }
 
 export function CalendarView({
@@ -79,14 +101,37 @@ export function CalendarView({
   onCreateEvent,
   onDeleteEvent,
 }: CalendarViewProps) {
-  const [mode, setMode] = useState<"two_weeks" | "month">("two_weeks");
-  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [days, setDays] = useState<DayInfo[]>([]);
-  const [events, setEvents] = useState<ScheduleEvent[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string>(() =>
-    todayYmdInTz(settings.timeZone)
+  const todayStr = todayYmdInTz(settings.timeZone);
+  const currentWeekStart = useMemo(
+    () => startOfWeekYmd(todayStr, settings.weekStartsOn),
+    [todayStr, settings.weekStartsOn]
   );
 
+  // Continuous scrolling week range: starts 6 weeks before today's week through 10 weeks after (17 weeks)
+  const [rangeStart, setRangeStart] = useState<string>(() =>
+    addDays(startOfWeekYmd(todayStr, settings.weekStartsOn), -42)
+  );
+  const [rangeEnd, setRangeEnd] = useState<string>(() =>
+    addDays(startOfWeekYmd(todayStr, settings.weekStartsOn), 76)
+  );
+
+  const [dayMap, setDayMap] = useState<Map<string, DayInfo>>(() => new Map());
+  const [eventMap, setEventMap] = useState<Map<string, ScheduleEvent>>(() => new Map());
+  const fetchedRangesRef = useRef<Set<string>>(new Set());
+  const loadingMoreRef = useRef(false);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const didInitialScrollRef = useRef(false);
+  const prependAdjustRef = useRef<number | null>(null);
+
+  const [visibleMonthTitle, setVisibleMonthTitle] = useState<string>(() => {
+    const [y, m] = todayStr.split("-").map(Number);
+    return `${y} 年 ${m} 月`;
+  });
+
+  // Option B: Right Slide-Over Drawer (closed by default so calendar is 100% full width)
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [overrideType, setOverrideType] = useState<OverrideDayType>("leave");
   const [overrideNote, setOverrideNote] = useState(settings.defaultLeaveNote || "请假");
   const [evTitle, setEvTitle] = useState("");
@@ -95,74 +140,187 @@ export function CalendarView({
   const [evRemindOffset, setEvRemindOffset] = useState("none");
   const [evNotes, setEvNotes] = useState("");
 
-  const todayStr = todayYmdInTz(settings.timeZone);
+  const fetchAndMergeRange = useCallback(
+    async (start: string, end: string, force = false) => {
+      const key = `${start}_${end}`;
+      if (!force && fetchedRangesRef.current.has(key)) return;
+      try {
+        const res = await onFetchRange(start, end);
+        fetchedRangesRef.current.add(key);
+        setDayMap((prev) => {
+          const next = new Map(prev);
+          for (const d of res.days) next.set(d.date, d);
+          return next;
+        });
+        setEventMap((prev) => {
+          const next = new Map(prev);
+          for (const ev of res.events) next.set(ev.id, ev);
+          return next;
+        });
+      } catch {
+        // ignore when offline
+      }
+    },
+    [onFetchRange]
+  );
 
-  const { startStr, endStr, headerTitle } = useMemo(() => {
-    if (mode === "two_weeks") {
-      const start = startOfWeek(anchorDate, settings.weekStartsOn);
-      const end = new Date(start);
-      end.setDate(start.getDate() + 13);
-      return {
-        startStr: toYmd(start),
-        endStr: toYmd(end),
-        headerTitle: `${toYmd(start).slice(5)} ~ ${toYmd(end).slice(5)}`,
-      };
+  useEffect(() => {
+    void fetchAndMergeRange(rangeStart, rangeEnd);
+  }, [rangeStart, rangeEnd, fetchAndMergeRange]);
+
+  const weeks = useMemo(() => {
+    const list: string[][] = [];
+    let cursor = rangeStart;
+    while (cursor <= rangeEnd) {
+      const row: string[] = [];
+      for (let i = 0; i < 7; i += 1) {
+        row.push(cursor);
+        cursor = addDays(cursor, 1);
+      }
+      list.push(row);
     }
-    const firstOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
-    const lastOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0);
-    const start = startOfWeek(firstOfMonth, settings.weekStartsOn);
-    const end = startOfWeek(lastOfMonth, settings.weekStartsOn);
-    end.setDate(end.getDate() + 6);
-    return {
-      startStr: toYmd(start),
-      endStr: toYmd(end),
-      headerTitle: `${anchorDate.getFullYear()} 年 ${anchorDate.getMonth() + 1} 月`,
-    };
-  }, [mode, anchorDate, settings.weekStartsOn]);
+    return list;
+  }, [rangeStart, rangeEnd]);
 
-  const loadRange = async () => {
-    try {
-      const res = await onFetchRange(startStr, endStr);
-      setDays(res.days);
-      setEvents(res.events);
-    } catch {
-      // ignore when offline
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, ScheduleEvent[]>();
+    for (const ev of eventMap.values()) {
+      const dateKey = ev.start_at.slice(0, 10);
+      const list = map.get(dateKey) ?? [];
+      list.push(ev);
+      map.set(dateKey, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.start_at.localeCompare(b.start_at));
+    }
+    return map;
+  }, [eventMap]);
+
+  const scrollToWeek = useCallback((weekStartYmd: string, behavior: ScrollBehavior = "smooth") => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const rowEl = container.querySelector<HTMLElement>(`[data-week="${weekStartYmd}"]`);
+    if (!rowEl) return;
+    // Place target week on row 2 (show 1 week above for context)
+    const headerHeight = 36;
+    const rowHeight = rowEl.offsetHeight || 124;
+    const targetTop = Math.max(0, rowEl.offsetTop - headerHeight - rowHeight);
+    container.scrollTo({ top: targetTop, behavior });
+  }, []);
+
+  // Center today's week on row 2 on initial render
+  useEffect(() => {
+    if (didInitialScrollRef.current || weeks.length === 0) return;
+    const id = window.requestAnimationFrame(() => {
+      scrollToWeek(currentWeekStart, "auto");
+      didInitialScrollRef.current = true;
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [weeks.length, currentWeekStart, scrollToWeek]);
+
+  // Preserve scroll position when prepending earlier weeks
+  useEffect(() => {
+    if (prependAdjustRef.current === null || !scrollRef.current) return;
+    const container = scrollRef.current;
+    const addedHeight = container.scrollHeight - prependAdjustRef.current;
+    if (addedHeight > 0) {
+      container.scrollTop += addedHeight;
+    }
+    prependAdjustRef.current = null;
+    loadingMoreRef.current = false;
+  }, [rangeStart]);
+
+  // ESC closes drawer
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
+
+  const handleScroll = () => {
+    const container = scrollRef.current;
+    if (!container) return;
+
+    // Update visible month title dynamically based on the middle visible row
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-week]"));
+    const midY = container.scrollTop + container.clientHeight * 0.4;
+    for (const r of rows) {
+      const top = r.offsetTop;
+      const bottom = top + r.offsetHeight;
+      if (midY >= top && midY <= bottom) {
+        const w = r.dataset.week;
+        if (w) {
+          const midDay = addDays(w, 3);
+          const [yy, mm] = midDay.split("-").map(Number);
+          setVisibleMonthTitle(`${yy} 年 ${mm} 月`);
+        }
+        break;
+      }
+    }
+
+    // Infinite scroll: prepend/append 6 weeks near edges
+    if (loadingMoreRef.current) return;
+    if (container.scrollTop < 260) {
+      loadingMoreRef.current = true;
+      prependAdjustRef.current = container.scrollHeight;
+      const nextStart = addDays(rangeStart, -42);
+      setRangeStart(nextStart);
+      void fetchAndMergeRange(nextStart, addDays(rangeStart, -1));
+    } else if (
+      container.scrollHeight - container.scrollTop - container.clientHeight <
+      320
+    ) {
+      loadingMoreRef.current = true;
+      const nextEnd = addDays(rangeEnd, 42);
+      setRangeEnd(nextEnd);
+      void fetchAndMergeRange(addDays(rangeEnd, 1), nextEnd).finally(() => {
+        loadingMoreRef.current = false;
+      });
     }
   };
 
-  useEffect(() => {
-    void loadRange();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startStr, endStr]);
+  const shiftMonth = (dir: -1 | 1) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    container.scrollBy({ top: dir * 500, behavior: "smooth" });
+  };
+
+  const openDayDrawer = (ymd: string) => {
+    const info = dayMap.get(ymd);
+    setSelectedDate(ymd);
+    setOverrideType(
+      info?.day_type === "leave" ? "leave" : info?.is_workday ? "leave" : "workday"
+    );
+    setOverrideNote(info?.override_note || settings.defaultLeaveNote || "请假");
+    setDrawerOpen(true);
+  };
+
+  const refreshSelectedDayRange = async (ymd: string) => {
+    const ws = startOfWeekYmd(ymd, settings.weekStartsOn);
+    await fetchAndMergeRange(ws, addDays(ws, 6), true);
+  };
 
   const weekdayHeaders =
     settings.weekStartsOn === 1
       ? ["一", "二", "三", "四", "五", "六", "日"]
       : ["日", "一", "二", "三", "四", "五", "六"];
 
-  const selectedDayInfo = days.find((d) => d.date === selectedDate) ?? null;
-  const selectedDayEvents = events.filter((e) => e.start_at.slice(0, 10) === selectedDate);
-
-  const shift = (dir: -1 | 1) => {
-    const next = new Date(anchorDate);
-    if (mode === "two_weeks") {
-      next.setDate(next.getDate() + dir * 14);
-    } else {
-      next.setMonth(next.getMonth() + dir);
-    }
-    setAnchorDate(next);
-  };
+  const selectedDayInfo = dayMap.get(selectedDate) ?? null;
+  const selectedDayEvents = eventsByDate.get(selectedDate) ?? [];
 
   return (
-    <div className="mx-auto max-w-[1360px] space-y-4">
-      {/* Header Toolbar */}
-      <div className="desk-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-desk-border px-4 py-3 shadow-sm">
+    <div className="mx-auto max-w-[1440px] space-y-3">
+      {/* Compact Header Toolbar */}
+      <div className="desk-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-desk-border px-4 py-2.5 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center overflow-hidden rounded-xl border border-desk-border bg-desk-surface">
             <button
               type="button"
-              onClick={() => shift(-1)}
-              title="上一周期"
+              onClick={() => shiftMonth(-1)}
+              title="向上滚动"
               className="px-2.5 py-1.5 text-desk-muted hover:bg-desk-surfaceMuted hover:text-desk-ink"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -170,9 +328,8 @@ export function CalendarView({
             <button
               type="button"
               onClick={() => {
-                const now = new Date();
-                setAnchorDate(now);
-                setSelectedDate(toYmd(now));
+                scrollToWeek(currentWeekStart, "smooth");
+                setSelectedDate(todayStr);
               }}
               className="border-x border-desk-border px-3 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-surfaceMuted"
             >
@@ -180,196 +337,192 @@ export function CalendarView({
             </button>
             <button
               type="button"
-              onClick={() => shift(1)}
-              title="下一周期"
+              onClick={() => shiftMonth(1)}
+              title="向下滚动"
               className="px-2.5 py-1.5 text-desk-muted hover:bg-desk-surfaceMuted hover:text-desk-ink"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          <h2 className="ml-1 text-base font-bold tracking-tight text-desk-ink">
-            {headerTitle}
+          <h2 className="ml-1 text-base font-bold tracking-tight text-desk-ink tabular-nums">
+            {visibleMonthTitle}
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Legend */}
-          <div className="hidden items-center gap-3 text-[11px] text-desk-muted sm:flex">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              休假 / 非工作日
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
-              请假
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-sky-500" />
-              日程
-            </span>
-          </div>
-
-          <div className="flex rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setMode("two_weeks")}
-              className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                mode === "two_weeks"
-                  ? "bg-desk-surface text-desk-ink shadow-sm ring-1 ring-desk-border"
-                  : "text-desk-muted hover:text-desk-ink"
-              }`}
-            >
-              近两周
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("month")}
-              className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                mode === "month"
-                  ? "bg-desk-surface text-desk-ink shadow-sm ring-1 ring-desk-border"
-                  : "text-desk-muted hover:text-desk-ink"
-              }`}
-            >
-              整月
-            </button>
-          </div>
+        <div className="hidden items-center gap-3 text-[11px] text-desk-muted sm:flex">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            休假 / 非工作日
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            请假
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-sky-500" />
+            日程
+          </span>
         </div>
       </div>
 
-      {/* Main Layout: 8-col Grid + 4-col Sticky Inspector */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* Calendar Grid */}
-        <div className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm lg:col-span-8">
-          <div className="grid grid-cols-7 border-b border-desk-border bg-desk-surfaceMuted/80 text-center text-[11px] font-semibold tracking-wider text-desk-muted">
-            {weekdayHeaders.map((w) => (
-              <div key={w} className="py-2.5">
-                周{w}
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-7 gap-px bg-desk-border/60">
-            {days.map((d) => {
-              const isToday = d.date === todayStr;
-              const isSelected = d.date === selectedDate;
-              const inCurrentMonth =
-                mode === "two_weeks" ||
-                Number(d.date.slice(5, 7)) === anchorDate.getMonth() + 1;
-              const dayEvents = events.filter((e) => e.start_at.slice(0, 10) === d.date);
-              const visibleEvents = dayEvents.slice(0, 3);
-              const extraCount = dayEvents.length - visibleEvents.length;
-
-              const cellBg = isSelected
-                ? "bg-sky-50/75 dark:bg-sky-950/35"
-                : !d.is_workday
-                  ? "bg-desk-surfaceMuted/75 hover:bg-desk-surfaceMuted"
-                  : "bg-desk-surface hover:bg-desk-surfaceMuted/50";
-
-              return (
-                <button
-                  key={d.date}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDate(d.date);
-                    setOverrideType(
-                      d.day_type === "leave" ? "leave" : d.is_workday ? "leave" : "workday"
-                    );
-                    setOverrideNote(d.override_note || settings.defaultLeaveNote || "请假");
-                  }}
-                  className={`flex min-h-[108px] flex-col items-start p-2 text-left transition ${cellBg} ${
-                    isSelected ? "ring-2 ring-inset ring-sky-500" : ""
-                  } ${!inCurrentMonth ? "opacity-45" : ""}`}
-                >
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span
-                      className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums ${
-                        isToday
-                          ? "bg-desk-accent text-desk-accentFg shadow-sm"
-                          : "text-desk-ink"
-                      }`}
-                    >
-                      {Number(d.date.slice(8, 10))}
-                    </span>
-
-                    {(settings.showHolidays || d.is_overridden) &&
-                      d.label &&
-                      d.label !== "工作日" && (
-                        <span
-                          className={`truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                            d.day_type === "leave"
-                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300"
-                              : d.is_workday
-                                ? "bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300"
-                                : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
-                          }`}
-                        >
-                          {d.label}
-                        </span>
-                      )}
-                  </div>
-
-                  <div className="mt-2 w-full space-y-1">
-                    {visibleEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className={`truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                          EVENT_PILL_CLASS[ev.event_type] ?? EVENT_PILL_CLASS.other
-                        }`}
-                      >
-                        {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")}{" "}
-                        {ev.title}
-                      </div>
-                    ))}
-                    {extraCount > 0 && (
-                      <div className="px-1 text-[10px] font-medium text-desk-muted">
-                        +{extraCount} 更多
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+      {/* Full-Width Continuous Vertical Scroll Calendar */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="scrollbar-thin h-[calc(100vh-11.2rem)] min-h-[560px] overflow-y-auto rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
+      >
+        {/* Sticky Weekday Header */}
+        <div className="sticky top-0 z-10 grid grid-cols-7 border-b border-desk-border bg-desk-surfaceMuted/95 text-center text-xs font-semibold tracking-wider text-desk-muted backdrop-blur-md">
+          {weekdayHeaders.map((w) => (
+            <div key={w} className="py-2.5">
+              周{w}
+            </div>
+          ))}
         </div>
 
-        {/* Selected Day Inspector */}
-        <aside className="space-y-4 lg:sticky lg:top-6 lg:col-span-4 lg:self-start">
-          {/* Date Header & Day Type Override */}
-          <section className="rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-2 border-b border-desk-border pb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <CalendarDays className="h-4 w-4 text-sky-500" />
-                  <h3 className="text-sm font-bold tabular-nums text-desk-ink">
-                    {selectedDate}
-                  </h3>
-                  <span className="text-xs font-medium text-desk-muted">
-                    {formatWeekdayZh(selectedDate)}
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-desk-muted">
-                  当前属性：{selectedDayInfo?.label ?? "工作日"}
-                  {selectedDayInfo?.is_overridden ? "（已手动覆盖）" : ""}
-                </p>
+        {/* Continuous Week Rows */}
+        <div className="divide-y divide-desk-border/60">
+          {weeks.map((weekDates) => {
+            const isCurrentWeek = weekDates[0] === currentWeekStart;
+            return (
+              <div
+                key={weekDates[0]}
+                data-week={weekDates[0]}
+                className={`grid grid-cols-7 divide-x divide-desk-border/60 ${
+                  isCurrentWeek ? "bg-sky-50/20 dark:bg-sky-950/15" : ""
+                }`}
+              >
+                {weekDates.map((ymd) => {
+                  const d = dayMap.get(ymd);
+                  const isToday = ymd === todayStr;
+                  const isSelected = drawerOpen && ymd === selectedDate;
+                  const dayNum = Number(ymd.slice(8, 10));
+                  const monthNum = Number(ymd.slice(5, 7));
+                  const isFirstOfMonth = dayNum === 1;
+                  const dayEvents = eventsByDate.get(ymd) ?? [];
+                  const visibleEvents = dayEvents.slice(0, 3);
+                  const extraCount = dayEvents.length - visibleEvents.length;
+                  const cleanLabel = d ? formatCleanDayLabel(d) : "";
+
+                  const cellBg = isSelected
+                    ? "bg-sky-50/80 dark:bg-sky-950/40"
+                    : d && !d.is_workday
+                      ? "bg-desk-surfaceMuted/65 hover:bg-desk-surfaceMuted"
+                      : "hover:bg-desk-surfaceMuted/45";
+
+                  return (
+                    <button
+                      key={ymd}
+                      type="button"
+                      onClick={() => openDayDrawer(ymd)}
+                      className={`flex min-h-[126px] flex-col items-start p-2.5 text-left transition ${cellBg} ${
+                        isSelected ? "ring-2 ring-inset ring-sky-500" : ""
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span
+                          className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums ${
+                            isToday
+                              ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                              : isFirstOfMonth
+                                ? "bg-sky-100 text-sky-800 dark:bg-sky-950/80 dark:text-sky-200"
+                                : "text-desk-ink"
+                          }`}
+                        >
+                          {isFirstOfMonth && !isToday ? `${monthNum}月1日` : dayNum}
+                        </span>
+
+                        {d && (settings.showHolidays || d.is_overridden) && cleanLabel && (
+                          <span
+                            className={`max-w-[68%] truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                              d.day_type === "leave"
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300"
+                                : d.is_workday
+                                  ? "bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300"
+                                  : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
+                            }`}
+                          >
+                            {cleanLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2 w-full space-y-1">
+                        {visibleEvents.map((ev) => (
+                          <div
+                            key={ev.id}
+                            className={`truncate rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                              EVENT_PILL_CLASS[ev.event_type] ?? EVENT_PILL_CLASS.other
+                            }`}
+                          >
+                            {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")}{" "}
+                            {ev.title}
+                          </div>
+                        ))}
+                        {extraCount > 0 && (
+                          <div className="px-1 text-[10px] font-medium text-desk-muted">
+                            +{extraCount} 更多
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-              {selectedDayInfo && (
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                    selectedDayInfo.day_type === "leave"
-                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                      : selectedDayInfo.is_workday
-                        ? "bg-sky-50 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300"
-                        : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
-                  }`}
-                >
-                  {selectedDayInfo.is_workday ? "工作日" : "非工作日"}
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Option B: Right Slide-Over Day Detail Drawer */}
+      {drawerOpen && (
+        <>
+          <div
+            onClick={() => setDrawerOpen(false)}
+            className="fixed inset-0 z-40 bg-slate-950/30 backdrop-blur-[2px]"
+          />
+          <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-desk-border bg-desk-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-desk-border px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-sky-500" />
+                <h3 className="text-sm font-bold tabular-nums text-desk-ink">
+                  {selectedDate}
+                </h3>
+                <span className="text-xs font-medium text-desk-muted">
+                  {formatWeekdayZh(selectedDate)}
                 </span>
-              )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="rounded-lg p-1.5 text-desk-muted hover:bg-desk-surfaceMuted hover:text-desk-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            {!offline ? (
-              <div className="mt-3 space-y-2.5 text-xs">
-                <div className="grid grid-cols-4 gap-1 rounded-xl border border-desk-border bg-desk-surfaceMuted p-1">
+            <div className="scrollbar-thin flex-1 space-y-5 overflow-y-auto p-5">
+              {/* Day Attribute Override */}
+              <section className="space-y-3 rounded-2xl border border-desk-border bg-desk-surfaceMuted/35 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-desk-ink">日期属性</span>
+                  {selectedDayInfo && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        selectedDayInfo.day_type === "leave"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                          : selectedDayInfo.is_workday
+                            ? "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+                            : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                      }`}
+                    >
+                      {formatCleanDayLabel(selectedDayInfo) ||
+                        (selectedDayInfo.is_workday ? "工作日" : "非工作日")}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1 rounded-xl border border-desk-border bg-desk-surface p-0.5 text-xs">
                   {OVERRIDE_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
@@ -377,7 +530,7 @@ export function CalendarView({
                       onClick={() => setOverrideType(opt.value)}
                       className={`rounded-lg py-1.5 font-medium transition ${
                         overrideType === opt.value
-                          ? "bg-desk-surface text-desk-ink shadow-sm ring-1 ring-desk-border"
+                          ? "bg-desk-surfaceMuted text-desk-ink shadow-sm ring-1 ring-desk-border"
                           : "text-desk-muted hover:text-desk-ink"
                       }`}
                     >
@@ -385,135 +538,111 @@ export function CalendarView({
                     </button>
                   ))}
                 </div>
+
                 <input
                   value={overrideNote}
                   onChange={(e) => setOverrideNote(e.target.value)}
-                  placeholder="覆盖备注（如调休、年假、外勤）"
-                  className="w-full rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-3 py-2 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
+                  placeholder="备注（如：年假、调休）"
+                  className="w-full rounded-xl border border-desk-border bg-desk-surface px-3 py-2 text-xs text-desk-ink outline-none focus:border-sky-500"
                 />
+
                 <div className="flex items-center gap-2">
                   <button
-                    type="button"
+                    disabled={offline}
                     onClick={async () => {
-                      await onSetOverride(selectedDate, overrideType, overrideNote.trim());
-                      await loadRange();
+                      await onSetOverride(selectedDate, overrideType, overrideNote);
+                      await refreshSelectedDayRange(selectedDate);
                     }}
-                    className="flex-1 rounded-xl bg-desk-accent px-3 py-2 font-medium text-desk-accentFg transition hover:opacity-90"
+                    className="flex-1 rounded-xl bg-desk-accent px-3 py-2 text-xs font-semibold text-desk-accentFg hover:opacity-90 disabled:opacity-50"
                   >
                     保存属性覆盖
                   </button>
                   {selectedDayInfo?.is_overridden && (
                     <button
-                      type="button"
+                      disabled={offline}
                       onClick={async () => {
                         await onClearOverride(selectedDate);
-                        await loadRange();
+                        await refreshSelectedDayRange(selectedDate);
                       }}
-                      title="恢复默认"
-                      className="inline-flex items-center gap-1 rounded-xl border border-desk-border bg-desk-surface px-3 py-2 text-desk-muted hover:text-desk-ink"
+                      className="inline-flex items-center gap-1 rounded-xl border border-desk-border bg-desk-surface px-3 py-2 text-xs font-medium text-desk-muted hover:text-desk-ink"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       恢复
                     </button>
                   )}
                 </div>
-              </div>
-            ) : (
-              <p className="mt-3 text-xs text-desk-muted">离线只读模式无法修改日期覆盖。</p>
-            )}
-          </section>
+              </section>
 
-          {/* Events List + Add Form */}
-          <section className="rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-desk-ink">当天日程</h3>
-              <span className="rounded-full bg-desk-surfaceMuted px-2 py-0.5 text-[11px] font-medium text-desk-muted ring-1 ring-desk-border/70">
-                {selectedDayEvents.length}
-              </span>
-            </div>
+              {/* Selected Day Events */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-desk-ink">当天日程</h4>
+                  <span className="rounded-full bg-desk-surfaceMuted px-2 py-0.5 text-[10px] font-medium text-desk-muted">
+                    {selectedDayEvents.length}
+                  </span>
+                </div>
 
-            <div className="mb-4 space-y-2">
-              {selectedDayEvents.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex items-start justify-between gap-2 rounded-xl border border-desk-border/80 bg-desk-surfaceMuted/50 px-3 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                          EVENT_PILL_CLASS[ev.event_type] ?? EVENT_PILL_CLASS.other
-                        }`}
-                      >
-                        {EVENT_TYPE_LABELS[ev.event_type] ?? ev.event_type}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-desk-muted">
-                        <Clock className="h-3 w-3" />
-                        {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")}
-                      </span>
-                    </div>
-                    <div className="font-medium text-desk-ink">{ev.title}</div>
-                    {ev.notes && <p className="text-[11px] text-desk-muted">{ev.notes}</p>}
+                {selectedDayEvents.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-desk-border py-5 text-center text-xs text-desk-muted">
+                    当天暂无固定日程
                   </div>
-                  {!offline && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onDeleteEvent(ev.id);
-                        await loadRange();
-                      }}
-                      className="rounded-lg p-1 text-desk-muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
-                      title="删除日程"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-              {selectedDayEvents.length === 0 && (
-                <div className="rounded-xl border border-dashed border-desk-border py-6 text-center text-xs text-desk-muted">
-                  当天暂无固定日程
-                </div>
-              )}
-            </div>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedDayEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="flex items-start justify-between gap-2 rounded-xl border border-desk-border bg-desk-surfaceMuted/40 p-3 text-xs"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                                EVENT_PILL_CLASS[ev.event_type] ?? EVENT_PILL_CLASS.other
+                              }`}
+                            >
+                              {EVENT_TYPE_LABELS[ev.event_type]}
+                            </span>
+                            <span className="font-semibold text-desk-ink">{ev.title}</span>
+                          </div>
+                          <div className="inline-flex items-center gap-1 text-[11px] text-desk-muted">
+                            <Clock className="h-3 w-3" />
+                            {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")}
+                          </div>
+                          {ev.notes && (
+                            <p className="text-[11px] leading-relaxed text-desk-muted">
+                              {ev.notes}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          disabled={offline}
+                          onClick={async () => {
+                            await onDeleteEvent(ev.id);
+                            setEventMap((prev) => {
+                              const next = new Map(prev);
+                              next.delete(ev.id);
+                              return next;
+                            });
+                          }}
+                          className="rounded-lg p-1 text-desk-muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
+                          title="删除"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
-            {!offline && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!evTitle.trim()) return;
-                  const startIso =
-                    dateTimeLocalInTzToIso(`${selectedDate}T${evTime}`, settings.timeZone) ??
-                    `${selectedDate}T${evTime}:00+08:00`;
-                  let remindAt: string | null = null;
-                  if (evRemindOffset !== "none") {
-                    const mins = Number(evRemindOffset);
-                    if (Number.isFinite(mins)) {
-                      remindAt = new Date(
-                        new Date(startIso).getTime() - mins * 60_000
-                      ).toISOString();
-                    }
-                  }
-                  await onCreateEvent({
-                    title: evTitle.trim(),
-                    event_type: evType,
-                    start_at: startIso,
-                    remind_at: remindAt,
-                    notes: evNotes.trim(),
-                  });
-                  setEvTitle("");
-                  setEvNotes("");
-                  setEvRemindOffset("none");
-                  await loadRange();
-                }}
-                className="space-y-2 border-t border-desk-border pt-3 text-xs"
-              >
-                <div className="font-medium text-desk-ink">新增日程</div>
+              {/* Add Event Form */}
+              <section className="space-y-2.5 border-t border-desk-border pt-4">
+                <h4 className="text-xs font-bold text-desk-ink">新增日程</h4>
                 <input
                   value={evTitle}
                   onChange={(e) => setEvTitle(e.target.value)}
-                  placeholder="日程标题..."
-                  className="w-full rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-3 py-2 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
+                  placeholder="日程标题…"
+                  className="w-full rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-3 py-2 text-xs text-desk-ink outline-none focus:border-sky-500 focus:bg-desk-surface"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <RoundedSelect
@@ -523,14 +652,14 @@ export function CalendarView({
                       { value: "meeting", label: "会议" },
                       { value: "exam", label: "考试" },
                       { value: "milestone", label: "节点" },
-                      { value: "other", label: "其他" },
+                      { value: "other", label: "日程" },
                     ]}
                   />
                   <input
                     type="time"
                     value={evTime}
                     onChange={(e) => setEvTime(e.target.value)}
-                    className="rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-2.5 py-1.5 text-xs text-desk-ink outline-none focus:border-sky-500"
+                    className="rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-2.5 py-2 text-xs text-desk-ink outline-none focus:border-sky-500"
                   />
                 </div>
                 <RoundedSelect
@@ -549,20 +678,43 @@ export function CalendarView({
                   value={evNotes}
                   onChange={(e) => setEvNotes(e.target.value)}
                   placeholder="补充备注（可选）"
-                  className="w-full rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-3 py-2 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full rounded-xl border border-desk-border bg-desk-surfaceMuted/50 px-3 py-2 text-xs text-desk-ink outline-none focus:border-sky-500 focus:bg-desk-surface"
                 />
                 <button
-                  type="submit"
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-desk-accent px-3 py-2 font-medium text-desk-accentFg transition hover:opacity-90"
+                  disabled={offline || !evTitle.trim()}
+                  onClick={async () => {
+                    const startIso = dateTimeLocalInTzToIso(
+                      `${selectedDate}T${evTime}`,
+                      settings.timeZone
+                    );
+                    if (!startIso) return;
+                    const remindIso =
+                      evRemindOffset === "none"
+                        ? null
+                        : new Date(
+                            new Date(startIso).getTime() - Number(evRemindOffset) * 60_000
+                          ).toISOString();
+                    await onCreateEvent({
+                      title: evTitle.trim(),
+                      event_type: evType,
+                      start_at: startIso,
+                      remind_at: remindIso,
+                      notes: evNotes.trim(),
+                    });
+                    setEvTitle("");
+                    setEvNotes("");
+                    await refreshSelectedDayRange(selectedDate);
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-xl bg-desk-accent px-3 py-2 text-xs font-semibold text-desk-accentFg hover:opacity-90 disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   添加到 {selectedDate.slice(5)}
                 </button>
-              </form>
-            )}
-          </section>
-        </aside>
-      </div>
+              </section>
+            </div>
+          </aside>
+        </>
+      )}
     </div>
   );
 }

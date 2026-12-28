@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
   Wifi,
   X,
 } from "lucide-react";
@@ -23,11 +24,14 @@ import type {
   AiRouterPool,
   AiTransport,
   AppSettings,
+  CollabPingResponse,
   LlmBillingInfo,
   LlmModelInfo,
   LlmModelReasoningInfo,
+  OnlineStatus,
   ViewKey,
 } from "../lib/types";
+import { AVATAR_PRESET_LIST, EntityAvatar } from "../lib/avatars";
 import { createApiClient } from "../lib/api";
 import {
   clearCachedSnapshot,
@@ -37,7 +41,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.23.0";
+const CURRENT_VERSION = "0.24.0";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -176,6 +180,114 @@ function formatBillingSummary(billing: LlmBillingInfo | null | undefined): strin
   return parts.join(" / ");
 }
 
+function OnlineStatusPill({
+  status,
+  dimmed = false,
+}: {
+  status: OnlineStatus | undefined;
+  dimmed?: boolean;
+}) {
+  if (status === "online") {
+    return (
+      <span
+        className={`rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-desk-border ${
+          dimmed
+            ? "text-desk-muted opacity-55"
+            : "text-emerald-600 dark:text-emerald-400"
+        }`}
+      >
+        ● 在线
+      </span>
+    );
+  }
+  if (status === "unconfigured") {
+    return (
+      <span
+        className={`rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium text-desk-muted ring-1 ring-desk-border ${
+          dimmed ? "opacity-55" : ""
+        }`}
+      >
+        ○ 未配置
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium text-desk-muted ring-1 ring-desk-border ${
+        dimmed ? "opacity-55" : ""
+      }`}
+    >
+      ○ 离线
+    </span>
+  );
+}
+
+function AvatarPickerInline({
+  value,
+  onChange,
+  settings,
+  onUploadFile,
+  uploading,
+}: {
+  value?: string;
+  onChange: (next: string) => void;
+  settings: AppSettings;
+  onUploadFile: (file: File) => void;
+  uploading?: boolean;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {AVATAR_PRESET_LIST.map((preset) => {
+          const active = value === preset.key;
+          return (
+            <button
+              key={preset.key}
+              type="button"
+              onClick={() => onChange(preset.key)}
+              title={preset.label}
+              className={`rounded-lg p-0.5 transition ${
+                active
+                  ? "ring-2 ring-sky-500"
+                  : "opacity-75 hover:opacity-100"
+              }`}
+            >
+              <EntityAvatar
+                hint={{ avatar: preset.key, label: preset.label }}
+                settings={settings}
+                size="sm"
+              />
+            </button>
+          );
+        })}
+        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-desk-border bg-desk-surface px-2 py-1 text-[11px] font-medium text-desk-ink hover:bg-desk-bg">
+          <Upload className="h-3 w-3" />
+          {uploading ? "上传中…" : "上传"}
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onUploadFile(f);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            className="rounded-lg px-1.5 py-1 text-[11px] text-desk-muted hover:text-desk-ink"
+          >
+            恢复默认
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ToggleSwitch({
   checked,
   onChange,
@@ -239,6 +351,11 @@ export function SettingsModal({
   const [feishuOpen, setFeishuOpen] = useState(false);
   const [wechatOpen, setWechatOpen] = useState(false);
 
+  // Real online ping & avatar upload state
+  const [pinging, setPinging] = useState(false);
+  const [pingResult, setPingResult] = useState<CollabPingResponse | null>(null);
+  const [uploadingAvatarKey, setUploadingAvatarKey] = useState<string | null>(null);
+
   // Tests & misc
   const [checking, setChecking] = useState(false);
   const [cacheCleared, setCacheCleared] = useState(false);
@@ -262,6 +379,49 @@ export function SettingsModal({
       setPoolMessages({});
     }
   }, [open, settings]);
+
+  const runOnlinePing = async (targetSettings: AppSettings = draft) => {
+    setPinging(true);
+    try {
+      const api = createApiClient(targetSettings);
+      const res = await api.pingCollabStatus();
+      setPingResult(res);
+    } catch {
+      // ignore offline errors
+    } finally {
+      setPinging(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open && tab === "ai" && !pingResult && !pinging) {
+      void runOnlinePing(draft);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab]);
+
+  const handleUploadAvatar = async (key: string, file: File, onDone: (url: string) => void) => {
+    setUploadingAvatarKey(key);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("读取图片失败"));
+        reader.readAsDataURL(file);
+      });
+      const api = createApiClient(draft);
+      const uploaded = await api.uploadMediaBase64({
+        name: file.name || "avatar.png",
+        mime: file.type || "image/png",
+        data_base64: dataUrl,
+      });
+      if (uploaded.url) onDone(uploaded.url);
+    } catch (err) {
+      setMemberError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUploadingAvatarKey(null);
+    }
+  };
 
   if (!open) return null;
 
@@ -970,7 +1130,19 @@ export function SettingsModal({
           <div className="mx-auto max-w-3xl space-y-5">
             {/* Header & 2 Orthogonal Sub-tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-desk-ink">AI 与通道</h3>
+              <div className="flex items-center gap-2.5">
+                <h3 className="text-base font-bold text-desk-ink">AI 与通道</h3>
+                <button
+                  type="button"
+                  disabled={pinging}
+                  onClick={() => void runOnlinePing()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-desk-border bg-desk-surface px-2.5 py-1 text-[11px] font-medium text-desk-muted hover:text-desk-ink disabled:opacity-60"
+                  title="探测在线状态"
+                >
+                  <RefreshCw className={`h-3 w-3 ${pinging ? "animate-spin" : ""}`} />
+                  {pinging ? "检测中…" : "检测在线状态"}
+                </button>
+              </div>
               <div className="flex items-center gap-1 rounded-xl border border-desk-border bg-desk-surfaceMuted p-1">
                 {(
                   [
@@ -1008,6 +1180,50 @@ export function SettingsModal({
             {/* SUB-TAB 1: AI 成员与路由池 */}
             {aiSubTab === "members" && (
               <div className="space-y-6">
+                {/* Human Identity in Collab */}
+                <section className="rounded-2xl border border-desk-border bg-desk-surface p-3.5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <EntityAvatar
+                        hint={{
+                          id: "human",
+                          label: draft.humanDisplayName || "我自己",
+                          avatar: draft.humanAvatar,
+                        }}
+                        settings={draft}
+                        size="md"
+                      />
+                      <label className="flex items-center gap-2 text-xs">
+                        <span className="shrink-0 font-semibold text-desk-ink">我的显示名</span>
+                        <input
+                          type="text"
+                          value={draft.humanDisplayName ?? "我自己"}
+                          onChange={(e) =>
+                            setDraft((p) => ({
+                              ...p,
+                              humanDisplayName: e.target.value,
+                            }))
+                          }
+                          className={`${COMPACT_INPUT_CLS} w-32`}
+                        />
+                      </label>
+                    </div>
+                    <AvatarPickerInline
+                      value={draft.humanAvatar}
+                      onChange={(next) =>
+                        setDraft((p) => ({ ...p, humanAvatar: next }))
+                      }
+                      settings={draft}
+                      uploading={uploadingAvatarKey === "human"}
+                      onUploadFile={(f) =>
+                        void handleUploadAvatar("human", f, (url) =>
+                          setDraft((p) => ({ ...p, humanAvatar: url }))
+                        )
+                      }
+                    />
+                  </div>
+                </section>
+
                 {/* SECTION 1: 独立 AI 成员 */}
                 <section className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -1120,6 +1336,16 @@ export function SettingsModal({
                                 dimmed ? "opacity-55" : ""
                               }`}
                             >
+                              <EntityAvatar
+                                hint={{
+                                  id: m.id,
+                                  label: m.label,
+                                  avatar: m.avatar,
+                                  modelId: m.modelId,
+                                }}
+                                settings={draft}
+                                size="sm"
+                              />
                               <span
                                 className={`text-sm font-bold ${
                                   dimmed ? "text-desk-muted" : "text-desk-ink"
@@ -1184,13 +1410,17 @@ export function SettingsModal({
                                 </>
                               )}
 
-                              <span
-                                className={`rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium text-desk-muted ring-1 ring-desk-border ${
-                                  dimmed ? "opacity-55" : ""
-                                }`}
-                              >
-                                {isLocal ? "随本机在线" : "24h 在线"}
-                              </span>
+                              <OnlineStatusPill
+                                status={
+                                  pingResult?.members[m.id] ??
+                                  (m.transport === "bot_webhook" && !m.webhookUrl?.trim()
+                                    ? "unconfigured"
+                                    : isLocal
+                                      ? "offline"
+                                      : "online")
+                                }
+                                dimmed={dimmed}
+                              />
                               <span
                                 className={`rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-desk-border ${
                                   dimmed
@@ -1298,6 +1528,24 @@ export function SettingsModal({
                               </div>
 
                               {/* Clean dual-link cards without enable/disable switches */}
+                              <div className="space-y-1">
+                                <span className="block text-[11px] font-medium text-desk-muted">
+                                  头像
+                                </span>
+                                <AvatarPickerInline
+                                  value={m.avatar}
+                                  onChange={(next) =>
+                                    updateMember(m.id, { avatar: next })
+                                  }
+                                  settings={draft}
+                                  uploading={uploadingAvatarKey === m.id}
+                                  onUploadFile={(f) =>
+                                    void handleUploadAvatar(m.id, f, (url) =>
+                                      updateMember(m.id, { avatar: url })
+                                    )
+                                  }
+                                />
+                              </div>
                               {m.transport === "mcp_remote" ? (
                                 <div className="rounded-xl border border-desk-border bg-desk-surface p-3 space-y-2">
                                   <div className="text-xs font-bold text-desk-ink">
@@ -1516,15 +1764,12 @@ export function SettingsModal({
                                   }
                                   className="w-32 rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-bold text-desk-ink outline-none hover:border-desk-border focus:border-sky-500 focus:bg-desk-surface"
                                 />
-                                <span
-                                  className={`rounded-full bg-desk-surface px-2 py-0.5 text-[11px] font-medium ring-1 ring-desk-border ${
-                                    isConfigured
-                                      ? "text-emerald-600 dark:text-emerald-400"
-                                      : "text-desk-muted"
-                                  }`}
-                                >
-                                  {isConfigured ? "● 已配置" : "○ 未配置"}
-                                </span>
+                                <OnlineStatusPill
+                                  status={
+                                    pingResult?.pools[pool.id] ??
+                                    (isConfigured ? "offline" : "unconfigured")
+                                  }
+                                />
                                 <span className="text-xs text-desk-muted">
                                   {poolMembers.length} 项
                                 </span>
@@ -1661,6 +1906,16 @@ export function SettingsModal({
                                             dimmed ? "opacity-55" : ""
                                           }`}
                                         >
+                                          <EntityAvatar
+                                            hint={{
+                                              id: m.id,
+                                              label: displayName,
+                                              avatar: m.avatar,
+                                              modelId: m.modelId,
+                                            }}
+                                            settings={draft}
+                                            size="sm"
+                                          />
                                           <span
                                             className={`text-xs font-bold ${
                                               dimmed ? "text-desk-muted" : "text-desk-ink"
@@ -1852,6 +2107,24 @@ export function SettingsModal({
                                               className={`${COMPACT_INPUT_CLS} w-full font-mono`}
                                             />
                                           </label>
+                                          <div className="sm:col-span-2 lg:col-span-4 space-y-1 pt-1">
+                                            <span className="block text-[11px] text-desk-muted">
+                                              头像
+                                            </span>
+                                            <AvatarPickerInline
+                                              value={m.avatar}
+                                              onChange={(next) =>
+                                                updateMember(m.id, { avatar: next })
+                                              }
+                                              settings={draft}
+                                              uploading={uploadingAvatarKey === m.id}
+                                              onUploadFile={(f) =>
+                                                void handleUploadAvatar(m.id, f, (url) =>
+                                                  updateMember(m.id, { avatar: url })
+                                                )
+                                              }
+                                            />
+                                          </div>
                                         </div>
                                       )}
                                     </div>
@@ -1938,16 +2211,14 @@ export function SettingsModal({
                       <span className="text-xs text-desk-muted">
                         {feishuOpen ? "▾" : "▸"}
                       </span>
+                      <EntityAvatar hint={{ source: "feishu", label: "飞书" }} settings={draft} size="sm" />
                       <span className="text-sm font-bold text-desk-ink">飞书机器人</span>
-                      <span
-                        className={`rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-desk-border ${
-                          feishuConfigured
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-desk-muted"
-                        }`}
-                      >
-                        {feishuConfigured ? "● 已配置" : "○ 未配置"}
-                      </span>
+                      <OnlineStatusPill
+                        status={
+                          pingResult?.channels.feishu ??
+                          (feishuConfigured ? "offline" : "unconfigured")
+                        }
+                      />
                     </div>
                     <span className="text-xs text-desk-muted">
                       {feishuOpen ? "收起" : "展开"}
@@ -2056,12 +2327,11 @@ export function SettingsModal({
                       <span className="text-xs text-desk-muted">
                         {wechatOpen ? "▾" : "▸"}
                       </span>
+                      <EntityAvatar hint={{ source: "wechat", label: "微信" }} settings={draft} size="sm" />
                       <span className="text-sm font-bold text-desk-ink">
                         微信 ClawBot
                       </span>
-                      <span className="rounded-full bg-desk-surfaceMuted px-2.5 py-0.5 text-[11px] font-medium text-emerald-600 ring-1 ring-desk-border dark:text-emerald-400">
-                        ● 在线中继
-                      </span>
+                      <OnlineStatusPill status={pingResult?.channels.wechat ?? "offline"} />
                     </div>
                     <span className="text-xs text-desk-muted">
                       {wechatOpen ? "收起" : "展开"}

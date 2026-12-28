@@ -119,6 +119,19 @@ export interface LlmUsageInfo {
 export type AiRuntime = "local" | "cloud";
 export type AiTransport = "mcp_stdio" | "mcp_remote" | "openai_api" | "bot_webhook";
 
+export type OnlineStatus = "online" | "offline" | "unconfigured";
+
+export interface CollabPingResponse {
+  ok: boolean;
+  checked_at: string;
+  members: Record<string, OnlineStatus>;
+  pools: Record<string, OnlineStatus>;
+  channels: {
+    feishu: OnlineStatus;
+    wechat: OnlineStatus;
+  };
+}
+
 export interface AiMemberProfile {
   id: string;
   label: string;
@@ -128,6 +141,7 @@ export interface AiMemberProfile {
   runtime: AiRuntime;
   transport: AiTransport;
   autoReply: boolean;
+  avatar?: string;
   poolId?: string;
   modelId?: string;
   reasoningEffort?: string;
@@ -175,6 +189,8 @@ export interface AppSettings {
   imIngestMode: "chat_only" | "triage_confirm" | "triage_auto";
   imAutoDispatchMentions: boolean;
   // AI 协作身份（向后兼容旧版配置）
+  humanDisplayName?: string;
+  humanAvatar?: string;
   aiActors: string[];
   actorProfiles: ActorProfile[];
   // 讨论室在线评审模型（OpenAI 兼容共享路由池）
