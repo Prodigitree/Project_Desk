@@ -309,6 +309,8 @@ const RelaySchema = z.object({
   project_id: z.string().nullable().optional(),
   title: z.string().max(160).optional(),
   sender: z.string().max(64).optional(),
+  device_name: z.string().max(64).optional(),
+  external_msg_id: z.string().max(128).optional(),
   xml: z.string().optional(),
   raw_text: z.string().optional(),
   messages: z.array(z.record(z.unknown())).optional(),
@@ -325,6 +327,17 @@ wechatRelayRouter.post("/relay", async (c) => {
   const rawInput = input.xml ?? input.raw_text;
   if (!rawInput?.trim() && !input.messages?.length) {
     return c.json({ error: "xml, raw_text, or messages is required" }, 400);
+  }
+
+  if (input.external_msg_id) {
+    const claimed = await tryClaimWebhookEvent(
+      c.env.DB,
+      "wechat_relay",
+      input.external_msg_id
+    );
+    if (!claimed) {
+      return c.json({ ok: true, duplicate: true }, 200);
+    }
   }
 
   const groupId = await resolveDefaultGroupId(
@@ -392,9 +405,15 @@ wechatRelayRouter.post("/relay", async (c) => {
     await c.env.DB.prepare(
       `INSERT INTO collab_messages (
          id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, content, verdict_json, linked_task_id, created_at
-       ) VALUES (?, 'main', 'wechat', 'wechat', '微信中转', '[]', 'note', 'pending', ?, NULL, ?, ?)`
+       ) VALUES (?, 'main', 'wechat', 'wechat', ?, '[]', 'note', 'pending', ?, NULL, ?, ?)`
     )
-      .bind(newId(), collabContent.slice(0, 8000), id, now)
+      .bind(
+        newId(),
+        input.device_name?.trim() || "微信中转",
+        collabContent.slice(0, 8000),
+        id,
+        now
+      )
       .run();
   } catch {
     // Non-fatal

@@ -1,6 +1,6 @@
 {
   "name": "@project-desk/feishu-bridge",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "type": "module",
   "bin": {
     "project-desk-feishu-bridge": "./dist/index.js"
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.42.0",
-    "@project-desk/shared": "0.17.2"
+    "@project-desk/shared": "0.17.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

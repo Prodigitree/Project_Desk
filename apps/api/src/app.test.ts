@@ -384,7 +384,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.17.2");
+    assert.equal(dump.version, "0.17.3");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -690,7 +690,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.17.2");
+    assert.equal(exported.version, "0.17.3");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1176,7 +1176,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.17.2");
+    assert.equal(((await healthRes.json()) as any).version, "0.17.3");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1219,7 +1219,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.17.2");
+    assert.equal(initData.result.serverInfo.version, "0.17.3");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1268,5 +1268,53 @@ describe("Project Desk API integration", () => {
     assert.equal(pathListRes.status, 200);
     const pathListData = (await pathListRes.json()) as any;
     assert.equal(pathListData.result.tools.length, 17);
+  });
+
+  it("deduplicates /webhooks/wechat/relay by external_msg_id and preserves device_name", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      API_TOKEN: "tok-wx-relay",
+      DEV_ALLOW_NO_AUTH: "false",
+    };
+    const headers = {
+      Authorization: "Bearer tok-wx-relay",
+      "content-type": "application/json",
+    };
+
+    await app.request(
+      "/api/v1/groups",
+      { method: "POST", headers, body: JSON.stringify({ name: "Daily" }) },
+      env
+    );
+
+    const payload = {
+      title: "微信 ClawBot 测试",
+      sender: "wx_user_001",
+      raw_text: "晚上记得复盘项目进度",
+      device_name: "微信 ClawBot",
+      external_msg_id: "wx-msg-9001",
+    };
+
+    const r1 = await app.request(
+      "/webhooks/wechat/relay",
+      { method: "POST", headers, body: JSON.stringify(payload) },
+      env
+    );
+    assert.equal(r1.status, 201);
+
+    const r2 = await app.request(
+      "/webhooks/wechat/relay",
+      { method: "POST", headers, body: JSON.stringify(payload) },
+      env
+    );
+    assert.equal(r2.status, 200);
+    assert.equal(((await r2.json()) as any).duplicate, true);
+
+    const collabRes = await app.request("/api/v1/collab?source=wechat", { headers }, env);
+    assert.equal(collabRes.status, 200);
+    const collabData = (await collabRes.json()) as any;
+    assert.equal(collabData.messages.length, 1);
+    assert.equal(collabData.messages[0].device_name, "微信 ClawBot");
   });
 });
