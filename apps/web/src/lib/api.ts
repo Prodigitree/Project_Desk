@@ -269,6 +269,23 @@ export function createApiClient(settings: AppSettings) {
         body: { ...input, source_actor: "human", actor: "human" },
       }),
 
+    updateMemory: (
+      id: string,
+      input: {
+        scope?: MemoryScope;
+        category?: MemoryCategory;
+        title?: string;
+        content?: string;
+        group_id?: string | null;
+        project_id?: string | null;
+        tags?: string[];
+      }
+    ) =>
+      reqJson<{ memory: Memory }>(`/api/v1/memories/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: { ...input, actor: "human" },
+      }),
+
     deleteMemory: (id: string) =>
       reqJson(`/api/v1/memories/${encodeURIComponent(id)}?actor=human`, {
         method: "DELETE",

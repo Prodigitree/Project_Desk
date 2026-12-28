@@ -411,7 +411,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.21.0</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.22.0</span>
             </div>
           </div>
           <button
@@ -722,6 +722,21 @@ export function App() {
               await api.createMemory(input);
               await refresh();
               showToast("已新增共享记忆");
+            }}
+            onUpdateMemory={async (
+              id: string,
+              input: {
+                scope?: MemoryScope;
+                category?: MemoryCategory;
+                title?: string;
+                content?: string;
+                group_id?: string | null;
+                project_id?: string | null;
+              }
+            ) => {
+              await api.updateMemory(id, input);
+              await refresh();
+              showToast("已更新共享记忆");
             }}
             onDeleteMemory={async (id: string) => {
               await api.deleteMemory(id);
