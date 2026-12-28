@@ -24,8 +24,7 @@ export interface AvatarPresetMeta {
   label: string;
   iconSrc?: string;
   fullBleed?: boolean;
-  bg?: string;
-  fg?: string;
+  invertInDark?: boolean;
 }
 
 export const AVATAR_PRESETS: Record<AvatarPresetKey, AvatarPresetMeta> = {
@@ -38,6 +37,7 @@ export const AVATAR_PRESETS: Record<AvatarPresetKey, AvatarPresetMeta> = {
     key: "openai",
     label: "OpenAI / Codex",
     iconSrc: "/icons/brands/openai.svg",
+    invertInDark: true,
   },
   claude: {
     key: "claude",
@@ -68,6 +68,7 @@ export const AVATAR_PRESETS: Record<AvatarPresetKey, AvatarPresetMeta> = {
     key: "kimi",
     label: "Kimi",
     iconSrc: "/icons/brands/kimi.svg",
+    invertInDark: true,
   },
   glm: {
     key: "glm",
@@ -98,6 +99,7 @@ export const AVATAR_PRESETS: Record<AvatarPresetKey, AvatarPresetMeta> = {
     key: "grok",
     label: "Grok",
     iconSrc: "/icons/brands/grok.svg",
+    invertInDark: true,
   },
   feishu: {
     key: "feishu",
@@ -112,8 +114,6 @@ export const AVATAR_PRESETS: Record<AvatarPresetKey, AvatarPresetMeta> = {
   human: {
     key: "human",
     label: "本人",
-    bg: "#334155",
-    fg: "#f8fafc",
   },
 };
 
@@ -262,7 +262,7 @@ export function EntityAvatar({
     if (preset.iconSrc) {
       return (
         <span
-          className={`${SIZE_CLASSES[size]} inline-flex shrink-0 items-center justify-center overflow-hidden bg-white shadow-sm ring-1 ring-black/10 ${
+          className={`${SIZE_CLASSES[size]} inline-flex shrink-0 items-center justify-center overflow-hidden bg-desk-surface dark:bg-slate-800/90 shadow-sm ring-1 ring-desk-border ${
             preset.fullBleed ? "p-0" : "p-1"
           } ${className}`}
           title={hint.label || preset.label}
@@ -270,7 +270,9 @@ export function EntityAvatar({
           <img
             src={preset.iconSrc}
             alt={hint.label || preset.label}
-            className={`h-full w-full ${preset.fullBleed ? "object-cover" : "object-contain"}`}
+            className={`h-full w-full ${preset.fullBleed ? "object-cover" : "object-contain"} ${
+              preset.invertInDark ? "dark:invert" : ""
+            }`}
           />
         </span>
       );
@@ -278,8 +280,7 @@ export function EntityAvatar({
 
     return (
       <span
-        className={`${SIZE_CLASSES[size]} inline-flex shrink-0 items-center justify-center shadow-sm ring-1 ring-black/10 ${className}`}
-        style={{ backgroundColor: preset.bg || "#334155", color: preset.fg || "#f8fafc" }}
+        className={`${SIZE_CLASSES[size]} inline-flex shrink-0 items-center justify-center bg-slate-100 text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700 shadow-sm ${className}`}
         title={hint.label || preset.label}
       >
         <svg viewBox="0 0 24 24" className={ICON_SIZE_CLASSES[size]} aria-hidden="true">

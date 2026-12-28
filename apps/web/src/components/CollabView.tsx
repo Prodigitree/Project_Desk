@@ -837,13 +837,22 @@ export function CollabView({
   const mentionSuggestions = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    return enabledMembers.filter(
-      (m) =>
+    const hideUnconfigured = settings.showUnconfiguredAi === false;
+    return enabledMembers.filter((m) => {
+      if (hideUnconfigured) {
+        if (m.transport === "bot_webhook" && !(m.webhookUrl ?? "").trim()) return false;
+        if (m.transport === "openai_api") {
+          const pool = (settings.aiPools ?? []).find((p) => p.id === m.poolId);
+          if (!pool || !pool.baseUrl.trim() || !pool.apiKey.trim()) return false;
+        }
+      }
+      return (
         m.id.toLowerCase().includes(q) ||
         m.label.toLowerCase().includes(q) ||
         m.role.toLowerCase().includes(q)
-    );
-  }, [mentionQuery, enabledMembers]);
+      );
+    });
+  }, [mentionQuery, enabledMembers, settings.showUnconfiguredAi, settings.aiPools]);
 
   const loadMessages = useCallback(async () => {
     if (offline) return;

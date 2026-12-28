@@ -213,6 +213,7 @@ export interface AppSettings {
   // 统一 AI 成员名册与命名路由池（单一点事实源）
   aiMembers: AiMemberProfile[];
   aiPools: AiRouterPool[];
+  showUnconfiguredAi?: boolean;
   triageModelMemberId: string;
   imIngestMode: "chat_only" | "triage_confirm" | "triage_auto";
   imAutoDispatchMentions: boolean;

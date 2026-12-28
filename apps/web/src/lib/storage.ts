@@ -182,6 +182,7 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     defaultLeaveNote: settings.defaultLeaveNote,
     aiMembers: settings.aiMembers,
     aiPools: settings.aiPools,
+    showUnconfiguredAi: settings.showUnconfiguredAi !== false,
     humanDisplayName: settings.humanDisplayName || "我自己",
     humanAvatar: settings.humanAvatar || "",
     triageModelMemberId: settings.triageModelMemberId,
@@ -269,6 +270,10 @@ export function mergeCloudSettings(
         : local.defaultLeaveNote,
     aiMembers: members,
     aiPools: pools,
+    showUnconfiguredAi:
+      typeof cloud.showUnconfiguredAi === "boolean"
+        ? cloud.showUnconfiguredAi
+        : local.showUnconfiguredAi,
     humanDisplayName:
       typeof cloud.humanDisplayName === "string"
         ? cloud.humanDisplayName
@@ -366,6 +371,7 @@ export function loadSettings(): AppSettings {
     quietHoursEnd: "08:00",
     aiMembers: DEFAULT_AI_MEMBERS,
     aiPools: [],
+    showUnconfiguredAi: true,
     humanDisplayName: "我自己",
     humanAvatar: "",
     triageModelMemberId: "",

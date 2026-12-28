@@ -42,7 +42,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.4";
+const CURRENT_VERSION = "0.25.5";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -355,6 +355,7 @@ export function SettingsModal({
   // Real online ping & avatar upload state
   const [pinging, setPinging] = useState(false);
   const [pingResult, setPingResult] = useState<CollabPingResponse | null>(null);
+  const [healthExpanded, setHealthExpanded] = useState(true);
   const [uploadingAvatarKey, setUploadingAvatarKey] = useState<string | null>(null);
 
   // Holiday network sync state
@@ -1447,6 +1448,10 @@ export function SettingsModal({
               const configuredCount = items.filter((i) => i.configured).length;
               const onlineCount = items.filter((i) => i.status === "online").length;
               const unconfiguredCount = items.length - configuredCount;
+              const showUnconfigured = draft.showUnconfiguredAi !== false;
+              const visibleItems = showUnconfigured
+                ? items
+                : items.filter((i) => i.configured);
 
               return (
                 <div className={`${CARD_CLS} space-y-3`}>
@@ -1465,12 +1470,31 @@ export function SettingsModal({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {pingResult?.checked_at && (
                         <span className="text-[11px] text-desk-muted tabular-nums">
                           上次检测 {formatDateTimeInTz(pingResult.checked_at, draft.timeZone)}
                         </span>
                       )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            showUnconfiguredAi: !(p.showUnconfiguredAi !== false),
+                          }))
+                        }
+                        className="rounded-lg border border-desk-border bg-desk-surface px-2 py-1 text-[11px] font-medium text-desk-muted hover:text-desk-ink"
+                      >
+                        {showUnconfigured ? "隐藏未配置" : "显示全部"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHealthExpanded((v) => !v)}
+                        className="rounded-lg border border-desk-border bg-desk-surface px-2 py-1 text-[11px] font-medium text-desk-muted hover:text-desk-ink"
+                      >
+                        {healthExpanded ? "收起" : "展开"}
+                      </button>
                       <button
                         type="button"
                         disabled={pinging}
@@ -1482,8 +1506,15 @@ export function SettingsModal({
                       </button>
                     </div>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {items.map((item) => (
+                  {healthExpanded && (
+                    <div className="space-y-2">
+                      {!showUnconfigured && unconfiguredCount > 0 && (
+                        <div className="text-[11px] text-desk-muted">
+                          已隐藏 {unconfiguredCount} 项未配置（协作讨论 `@` 列表中也将同步隐藏）
+                        </div>
+                      )}
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {visibleItems.map((item) => (
                       <div
                         key={item.key}
                         title={item.reason}
@@ -1536,7 +1567,9 @@ export function SettingsModal({
                         </div>
                       </div>
                     ))}
-                  </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -1917,26 +1950,80 @@ export function SettingsModal({
                                 />
                               </div>
                               {m.transport === "mcp_remote" ? (
-                                <div className="rounded-xl border border-desk-border bg-desk-surface p-3 space-y-2">
-                                  <div className="text-xs font-bold text-desk-ink">
-                                    MCP 链路
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                  <div className="rounded-xl border border-desk-border bg-desk-surface p-3 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="text-xs font-bold text-desk-ink">
+                                        CLI 链路（本地自动回复）
+                                      </div>
+                                      <span className="rounded bg-desk-surfaceMuted px-1.5 py-0.5 font-mono text-[10px] text-desk-muted">
+                                        @gemini-cli
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-desk-muted leading-relaxed">
+                                      本机启动 `local-daemon` 且安装 `gemini` CLI 后，自动监听并回复协作讨论消息。
+                                    </p>
+                                    <label className="block space-y-1">
+                                      <span className="block text-[11px] text-desk-muted">
+                                        默认模型（可选）
+                                      </span>
+                                      <input
+                                        type="text"
+                                        placeholder="如 gemini-2.5-pro"
+                                        value={m.modelId || ""}
+                                        onChange={(e) =>
+                                          updateMember(m.id, {
+                                            modelId: e.target.value.trim() || undefined,
+                                          })
+                                        }
+                                        className={`${COMPACT_INPUT_CLS} w-full font-mono`}
+                                      />
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                      <code className="flex-1 truncate rounded-lg border border-desk-border bg-desk-surfaceMuted px-2.5 py-1.5 font-mono text-[11px] text-desk-ink">
+                                        npx @project-desk/local-daemon
+                                      </code>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          copyText(`cli-${m.id}`, "npx @project-desk/local-daemon")
+                                        }
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-desk-border bg-desk-surfaceMuted px-2.5 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-bg"
+                                      >
+                                        {copiedKey === `cli-${m.id}` ? (
+                                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                        ) : (
+                                          <Copy className="h-3.5 w-3.5" />
+                                        )}
+                                        复制
+                                      </button>
+                                    </div>
                                   </div>
-                                  <div className="flex items-center gap-2">
-                                    <code className="flex-1 truncate rounded-lg border border-desk-border bg-desk-surfaceMuted px-2.5 py-1.5 font-mono text-[11px] text-desk-ink">
-                                      {onlineMcpTokenUrl}
-                                    </code>
-                                    <button
-                                      type="button"
-                                      onClick={() => copyText(`mcp-${m.id}`, onlineMcpTokenUrl)}
-                                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-desk-border bg-desk-surfaceMuted px-2.5 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-bg"
-                                    >
-                                      {copiedKey === `mcp-${m.id}` ? (
-                                        <Check className="h-3.5 w-3.5 text-emerald-500" />
-                                      ) : (
-                                        <Copy className="h-3.5 w-3.5" />
-                                      )}
-                                      复制
-                                    </button>
+
+                                  <div className="rounded-xl border border-desk-border bg-desk-surface p-3 space-y-2">
+                                    <div className="text-xs font-bold text-desk-ink">
+                                      远程 MCP 链路（24h 共享读写）
+                                    </div>
+                                    <p className="text-[11px] text-desk-muted leading-relaxed">
+                                      接入云端 MCP 端点后，随时可跨设备读写任务、项目与记忆。
+                                    </p>
+                                    <div className="flex items-center gap-2">
+                                      <code className="flex-1 truncate rounded-lg border border-desk-border bg-desk-surfaceMuted px-2.5 py-1.5 font-mono text-[11px] text-desk-ink">
+                                        {onlineMcpTokenUrl}
+                                      </code>
+                                      <button
+                                        type="button"
+                                        onClick={() => copyText(`mcp-${m.id}`, onlineMcpTokenUrl)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-desk-border bg-desk-surfaceMuted px-2.5 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-bg"
+                                      >
+                                        {copiedKey === `mcp-${m.id}` ? (
+                                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                        ) : (
+                                          <Copy className="h-3.5 w-3.5" />
+                                        )}
+                                        复制
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
                               ) : (

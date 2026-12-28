@@ -2325,7 +2325,9 @@ collabRouter.post("/ping", async (c) => {
         memberDetails[m.id] = {
           configured: true,
           status: "online",
-          reason: "云端远程 MCP 就绪",
+          reason: localOnline
+            ? "远程 MCP 就绪 · 本地 CLI 在线"
+            : "远程 MCP 就绪（本地 CLI 未连接）",
         };
       } else {
         members[m.id] = localOnline ? "online" : "offline";
