@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import * as qrcode from "qrcode-terminal";
+import qrcodeModule from "qrcode-terminal";
+
+const qrcode =
+  (qrcodeModule as unknown as { default?: typeof qrcodeModule }).default ??
+  qrcodeModule;
 
 const DEFAULT_ILINK_BASE_URL = "https://ilinkai.weixin.qq.com";
 const DEFAULT_BOT_TYPE = "3";
@@ -9,7 +13,7 @@ const ILINK_APP_ID = "bot";
 // 2.4.10 -> (2 << 16) | (4 << 8) | 10 = 132106
 const ILINK_APP_CLIENT_VERSION = 132106;
 const CHANNEL_VERSION = "2.4.10";
-const BOT_AGENT = "ProjectDesk/0.18.0";
+const BOT_AGENT = "ProjectDesk/0.18.1";
 const LONG_POLL_TIMEOUT_MS = 35_000;
 const API_TIMEOUT_MS = 15_000;
 const MAX_SEEN_IDS = 500;
