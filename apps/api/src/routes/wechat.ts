@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { type ChatMessageNode, parseMergedChat } from "@project-desk/shared";
+import {
+  type ChatMessageNode,
+  CollabAttachmentSchema,
+  parseMergedChat,
+} from "@project-desk/shared";
 import {
   type Env,
   mapCollabRow,
@@ -15,6 +19,7 @@ import {
   dispatchMentionsForMessage,
   loadAppSettingsFromDb,
   runTriageForMessage,
+  tryCoalesceMediaWithText,
 } from "./collab.ts";
 
 export const wechatPublicRouter = new Hono<{ Bindings: Env }>();
@@ -320,6 +325,7 @@ const RelaySchema = z.object({
   xml: z.string().optional(),
   raw_text: z.string().optional(),
   messages: z.array(z.record(z.unknown())).optional(),
+  attachments: z.array(CollabAttachmentSchema).optional(),
 });
 
 // Direct Bearer-authenticated relay endpoint for WeChat nested <recordinfo> XML or plain forwards
@@ -433,15 +439,40 @@ wechatRelayRouter.post("/relay", async (c) => {
     });
   }
 
-  const metadataJson =
-    parsed.max_depth > 0 || parsed.message_count > 1
-      ? JSON.stringify({
-          merged_chat: {
-            title: cleanTitle,
-            nodes: parsed.nodes,
-          },
-        })
-      : null;
+  const hasAttachments = Array.isArray(input.attachments) && input.attachments.length > 0;
+
+  // 15-second media-text coalescing for plain text arriving right after media
+  if (!hasAttachments && !isExplicitTodo && !input.group_id && !input.project_id) {
+    const merged = await tryCoalesceMediaWithText(c.env.DB, "wechat", collabContent, mentions);
+    if (merged.coalesced && merged.message) {
+      if (mentions.length > 0 && settings.imAutoDispatchMentions) {
+        await dispatchMentionsForMessage(c.env.DB, merged.message);
+      } else if (
+        mentions.length === 0 &&
+        (settings.imIngestMode === "triage_confirm" ||
+          settings.imIngestMode === "triage_auto")
+      ) {
+        await runTriageForMessage(
+          c.env.DB,
+          merged.message,
+          settings.imIngestMode === "triage_auto"
+        );
+      }
+      return c.json({ ok: true, coalesced: true, collab_id: merged.message.id, task: null, parsed });
+    }
+  }
+
+  const metaObj: Record<string, unknown> = {};
+  if (parsed.max_depth > 0 || parsed.message_count > 1) {
+    metaObj.merged_chat = {
+      title: cleanTitle,
+      nodes: parsed.nodes,
+    };
+  }
+  if (hasAttachments) {
+    metaObj.attachments = input.attachments;
+  }
+  const metadataJson = Object.keys(metaObj).length > 0 ? JSON.stringify(metaObj) : null;
 
   await c.env.DB.prepare(
     `INSERT INTO collab_messages (

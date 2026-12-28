@@ -67,6 +67,7 @@ describe("Project Desk API integration", () => {
     resolve(import.meta.dirname, "../migrations/0006_user_settings.sql"),
     resolve(import.meta.dirname, "../migrations/0007_collab_harness.sql"),
     resolve(import.meta.dirname, "../migrations/0008_collab_v019.sql"),
+    resolve(import.meta.dirname, "../migrations/0009_media_blobs.sql"),
   ];
 
   it("enforces bearer token when API_TOKEN is set", async () => {
@@ -385,7 +386,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.19.0");
+    assert.equal(dump.version, "0.19.1");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -693,7 +694,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.19.0");
+    assert.equal(exported.version, "0.19.1");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1179,7 +1180,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.19.0");
+    assert.equal(((await healthRes.json()) as any).version, "0.19.1");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1222,7 +1223,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.19.0");
+    assert.equal(initData.result.serverInfo.version, "0.19.1");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1575,5 +1576,98 @@ describe("Project Desk API integration", () => {
     assert.equal(collabData.messages[0].metadata.attachments.length, 1);
     assert.equal(collabData.messages[0].metadata.attachments[0].kind, "image");
     assert.equal(collabData.messages[0].metadata.attachments[0].key, "img_v3_demo_1");
+    assert.equal(
+      collabData.messages[0].metadata.attachments[0].url,
+      "/api/v1/media/feishu/om_post_1/img_v3_demo_1?type=image"
+    );
+  });
+
+  it("stores and serves media blobs with query-token GET auth", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      API_TOKEN: "media-tok-123",
+      DEV_ALLOW_NO_AUTH: "false",
+    };
+
+    const payloadBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const b64 = btoa(String.fromCharCode(...payloadBytes));
+
+    const postRes = await app.request(
+      "/api/v1/media",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: "Bearer media-tok-123",
+        },
+        body: JSON.stringify({
+          mime: "image/png",
+          name: "dot.png",
+          data_base64: b64,
+        }),
+      },
+      env
+    );
+    assert.equal(postRes.status, 201);
+    const created = (await postRes.json()) as any;
+    assert.equal(created.ok, true);
+    assert.match(created.url, /^\/api\/v1\/media\//);
+
+    const unauthGet = await app.request(created.url, {}, env);
+    assert.equal(unauthGet.status, 401);
+
+    const okGet = await app.request(`${created.url}?token=media-tok-123`, {}, env);
+    assert.equal(okGet.status, 200);
+    assert.equal(okGet.headers.get("content-type"), "image/png");
+    const gotBytes = new Uint8Array(await okGet.arrayBuffer());
+    assert.deepEqual(Array.from(gotBytes), Array.from(payloadBytes));
+  });
+
+  it("coalesces plain text into preceding media message within 15 seconds", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const imgRes = await app.request(
+      "/webhooks/wechat/relay",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          raw_text: "[图片消息]",
+          device_name: "微信 ClawBot",
+          external_msg_id: "wx-coal-1",
+          attachments: [{ id: "att-1", kind: "image", url: "/api/v1/media/demo-1" }],
+        }),
+      },
+      env
+    );
+    assert.equal(imgRes.status, 201);
+
+    const txtRes = await app.request(
+      "/webhooks/wechat/relay",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          raw_text: "这张图是新版首页稿",
+          device_name: "微信 ClawBot",
+          external_msg_id: "wx-coal-2",
+        }),
+      },
+      env
+    );
+    assert.equal(txtRes.status, 200);
+    const txtData = (await txtRes.json()) as any;
+    assert.equal(txtData.coalesced, true);
+
+    const listRes = await app.request("/api/v1/collab?source=wechat", {}, env);
+    const listData = (await listRes.json()) as any;
+    assert.equal(listData.messages.length, 1);
+    assert.equal(listData.messages[0].content, "这张图是新版首页稿");
+    assert.equal(listData.messages[0].metadata.attachments.length, 1);
   });
 });

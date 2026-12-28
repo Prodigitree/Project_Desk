@@ -15,6 +15,7 @@ import {
   dispatchMentionsForMessage,
   loadAppSettingsFromDb,
   runTriageForMessage,
+  tryCoalesceMediaWithText,
 } from "./collab.ts";
 
 export const feishuRouter = new Hono<{ Bindings: Env }>();
@@ -269,6 +270,11 @@ feishuRouter.post("/", async (c) => {
   const metadata: CollabMetadata = {};
   const attachments: CollabAttachment[] = [];
 
+  const buildFeishuMediaUrl = (fileKey: string, kind: CollabAttachment["kind"]) =>
+    messageId && fileKey
+      ? `/api/v1/media/feishu/${encodeURIComponent(messageId)}/${encodeURIComponent(fileKey)}?type=${kind === "image" ? "image" : "file"}`
+      : undefined;
+
   if (messageType === "text") {
     try {
       const obj = JSON.parse(rawContent) as { text?: string };
@@ -297,6 +303,7 @@ feishuRouter.post("/", async (c) => {
               id: newId(),
               kind: "image",
               key: el.image_key,
+              url: buildFeishuMediaUrl(el.image_key, "image"),
               width: typeof el.width === "number" ? el.width : undefined,
               height: typeof el.height === "number" ? el.height : undefined,
             });
@@ -305,6 +312,7 @@ feishuRouter.post("/", async (c) => {
               id: newId(),
               kind: "video",
               key: el.file_key,
+              url: buildFeishuMediaUrl(el.file_key, "video"),
             });
           } else if (el.tag === "a" && typeof el.text === "string") {
             lineParts.push(el.href ? `${el.text} (${el.href})` : el.text);
@@ -323,7 +331,12 @@ feishuRouter.post("/", async (c) => {
     try {
       const obj = JSON.parse(rawContent) as { image_key?: string };
       if (obj.image_key) {
-        attachments.push({ id: newId(), kind: "image", key: obj.image_key });
+        attachments.push({
+          id: newId(),
+          kind: "image",
+          key: obj.image_key,
+          url: buildFeishuMediaUrl(obj.image_key, "image"),
+        });
       }
     } catch {
       // keep raw
@@ -334,7 +347,13 @@ feishuRouter.post("/", async (c) => {
     try {
       const obj = JSON.parse(rawContent) as { file_key?: string; file_name?: string };
       if (obj.file_key) {
-        attachments.push({ id: newId(), kind: "video", key: obj.file_key, name: obj.file_name });
+        attachments.push({
+          id: newId(),
+          kind: "video",
+          key: obj.file_key,
+          url: buildFeishuMediaUrl(obj.file_key, "video"),
+          name: obj.file_name,
+        });
       }
     } catch {
       // keep raw
@@ -345,7 +364,12 @@ feishuRouter.post("/", async (c) => {
     try {
       const obj = JSON.parse(rawContent) as { file_key?: string };
       if (obj.file_key) {
-        attachments.push({ id: newId(), kind: "audio", key: obj.file_key });
+        attachments.push({
+          id: newId(),
+          kind: "audio",
+          key: obj.file_key,
+          url: buildFeishuMediaUrl(obj.file_key, "audio"),
+        });
       }
     } catch {
       // keep raw
@@ -356,7 +380,13 @@ feishuRouter.post("/", async (c) => {
     try {
       const obj = JSON.parse(rawContent) as { file_key?: string; file_name?: string };
       if (obj.file_key) {
-        attachments.push({ id: newId(), kind: "file", key: obj.file_key, name: obj.file_name });
+        attachments.push({
+          id: newId(),
+          kind: "file",
+          key: obj.file_key,
+          url: buildFeishuMediaUrl(obj.file_key, "file"),
+          name: obj.file_name,
+        });
       }
       title = obj.file_name ? `[文件: ${obj.file_name}]` : "飞书文件消息";
       transcript = title;
@@ -443,6 +473,27 @@ feishuRouter.post("/", async (c) => {
       after: task,
       context: { event_id: eventId, message_id: messageId, message_type: messageType, sender },
     });
+  }
+
+  // 15-second media-text coalescing for plain Feishu text arriving right after media
+  if (messageType === "text" && attachments.length === 0 && !isExplicitTodo) {
+    const merged = await tryCoalesceMediaWithText(c.env.DB, "feishu", collabContent, mentions);
+    if (merged.coalesced && merged.message) {
+      if (mentions.length > 0 && settings.imAutoDispatchMentions) {
+        await dispatchMentionsForMessage(c.env.DB, merged.message);
+      } else if (
+        mentions.length === 0 &&
+        (settings.imIngestMode === "triage_confirm" ||
+          settings.imIngestMode === "triage_auto")
+      ) {
+        await runTriageForMessage(
+          c.env.DB,
+          merged.message,
+          settings.imIngestMode === "triage_auto"
+        );
+      }
+      return c.json({ ok: true, coalesced: true, collab_id: merged.message.id });
+    }
   }
 
   // Always mirror incoming Feishu message into the collaboration room timeline

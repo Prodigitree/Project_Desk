@@ -2,6 +2,8 @@ import type { CollabMessage, CollabMetadata, CollabVerdict, LogEntityType, Memor
 
 export interface Env {
   DB: D1Database;
+  MEDIA?: R2Bucket;
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<any> };
   API_TOKEN?: string;
   DEV_ALLOW_NO_AUTH?: string;
   GITHUB_REPO?: string;

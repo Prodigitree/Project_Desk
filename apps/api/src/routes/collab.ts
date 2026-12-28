@@ -1603,3 +1603,83 @@ collabRouter.post("/:id/triage/revert", async (c) => {
     message: updatedRow ? mapCollabRow(updatedRow as Record<string, unknown>) : msg,
   });
 });
+
+// =========================================================================
+// 15-Second Media-Text Coalescing (图文合批)
+// =========================================================================
+
+const MEDIA_PLACEHOLDER_SET = new Set([
+  "[图片]",
+  "[图片消息]",
+  "[视频]",
+  "[视频消息]",
+  "[语音]",
+  "[语音消息]",
+  "飞书图片消息",
+  "飞书视频消息",
+  "飞书语音消息",
+]);
+
+export async function tryCoalesceMediaWithText(
+  db: Env["DB"],
+  source: "feishu" | "wechat",
+  text: string,
+  mentions: string[]
+): Promise<{ coalesced: boolean; message?: CollabMessage }> {
+  const cleanText = text.trim();
+  if (!cleanText || MEDIA_PLACEHOLDER_SET.has(cleanText)) {
+    return { coalesced: false };
+  }
+
+  const latest = (await db
+    .prepare(
+      `SELECT * FROM collab_messages
+       WHERE thread_id = 'main' AND source = ?
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .bind(source)
+    .first()) as Record<string, unknown> | null;
+
+  if (!latest) return { coalesced: false };
+  const msg = mapCollabRow(latest);
+  const ageMs = Date.now() - new Date(msg.created_at).getTime();
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15_000) {
+    return { coalesced: false };
+  }
+
+  const hasAttachments = Boolean(msg.metadata?.attachments?.length);
+  const isPlaceholder = MEDIA_PLACEHOLDER_SET.has(msg.content.trim());
+  if (!hasAttachments || !isPlaceholder) {
+    return { coalesced: false };
+  }
+
+  const mergedMentions = Array.from(new Set([...(msg.mentions ?? []), ...mentions]));
+  const nextStatus =
+    mergedMentions.length > 0 && msg.dispatch_status === "none"
+      ? "pending"
+      : msg.dispatch_status;
+
+  await db
+    .prepare(
+      `UPDATE collab_messages
+       SET content = ?, mentions_json = ?, dispatch_status = ?
+       WHERE id = ?`
+    )
+    .bind(
+      cleanText.slice(0, 8000),
+      JSON.stringify(mergedMentions),
+      nextStatus,
+      msg.id
+    )
+    .run();
+
+  const updatedRow = await db
+    .prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(msg.id)
+    .first();
+  if (!updatedRow) return { coalesced: false };
+  return {
+    coalesced: true,
+    message: mapCollabRow(updatedRow as Record<string, unknown>),
+  };
+}

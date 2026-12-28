@@ -180,29 +180,51 @@ function MergedChatCard({
   );
 }
 
+function resolveMediaUrl(
+  rawUrl: string | undefined,
+  settings: AppSettings
+): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("data:")) {
+    return trimmed;
+  }
+  const base = (settings.apiUrl || "").trim().replace(/\/+$/, "");
+  const full = `${base}${trimmed.startsWith("/") ? trimmed : `/${trimmed}`}`;
+  const token = (settings.apiToken || "").trim();
+  if (!token || !trimmed.startsWith("/api/v1/media/")) return full;
+  const sep = full.includes("?") ? "&" : "?";
+  return `${full}${sep}token=${encodeURIComponent(token)}`;
+}
+
 function AttachmentStrip({
   attachments,
+  settings,
   onPreviewImage,
 }: {
   attachments: CollabAttachment[];
+  settings: AppSettings;
   onPreviewImage: (url: string) => void;
 }) {
   return (
     <div className="mt-2 flex flex-wrap gap-2">
       {attachments.map((att) => {
+        const resolvedUrl = resolveMediaUrl(att.url, settings);
         if (att.kind === "image") {
-          if (att.url) {
+          if (resolvedUrl) {
             return (
               <button
                 key={att.id}
                 type="button"
-                onClick={() => onPreviewImage(att.url!)}
+                onClick={() => onPreviewImage(resolvedUrl)}
                 className="rounded-lg overflow-hidden border border-desk-border hover:opacity-90"
               >
                 <img
-                  src={att.url}
+                  src={resolvedUrl}
                   alt={att.name || "图片"}
-                  className="max-h-48 max-w-xs object-cover"
+                  loading="lazy"
+                  className="max-h-52 max-w-xs object-cover"
                 />
               </button>
             );
@@ -213,18 +235,19 @@ function AttachmentStrip({
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg text-xs text-desk-muted"
             >
               <ImageIcon className="w-3.5 h-3.5" />
-              <span>图片附件{att.key ? ` (${att.key.slice(0, 12)}…)` : ""} · 待 R2 接入</span>
+              <span>图片附件{att.key ? ` (${att.key.slice(0, 12)}…)` : ""}</span>
             </div>
           );
         }
         if (att.kind === "video") {
-          if (att.url) {
+          if (resolvedUrl) {
             return (
               <video
                 key={att.id}
-                src={att.url}
+                src={resolvedUrl}
                 controls
-                className="max-h-56 rounded-lg border border-desk-border"
+                preload="metadata"
+                className="max-h-60 rounded-lg border border-desk-border"
               />
             );
           }
@@ -234,8 +257,32 @@ function AttachmentStrip({
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg text-xs text-desk-muted"
             >
               <Film className="w-3.5 h-3.5" />
-              <span>视频附件{att.name ? ` · ${att.name}` : ""} · 待 R2 接入</span>
+              <span>视频附件{att.name ? ` · ${att.name}` : ""}</span>
             </div>
+          );
+        }
+        if (att.kind === "audio" && resolvedUrl) {
+          return (
+            <div
+              key={att.id}
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg"
+            >
+              <audio src={resolvedUrl} controls preload="metadata" className="h-8 max-w-[240px]" />
+            </div>
+          );
+        }
+        if (resolvedUrl) {
+          return (
+            <a
+              key={att.id}
+              href={resolvedUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-desk-border bg-desk-bg text-xs text-desk-ink hover:border-desk-accent"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{att.name || att.kind}</span>
+            </a>
           );
         }
         return (
@@ -799,6 +846,7 @@ export function CollabView({
                     {msg.metadata?.attachments && msg.metadata.attachments.length > 0 && (
                       <AttachmentStrip
                         attachments={msg.metadata.attachments as CollabAttachment[]}
+                        settings={settings}
                         onPreviewImage={(url) => setLightboxUrl(url)}
                       />
                     )}

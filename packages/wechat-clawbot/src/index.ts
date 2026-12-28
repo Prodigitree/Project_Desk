@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import qrcodeModule from "qrcode-terminal";
 
 const qrcode =
@@ -13,7 +14,7 @@ const ILINK_APP_ID = "bot";
 // 2.4.10 -> (2 << 16) | (4 << 8) | 10 = 132106
 const ILINK_APP_CLIENT_VERSION = 132106;
 const CHANNEL_VERSION = "2.4.10";
-const BOT_AGENT = "ProjectDesk/0.19.0";
+const BOT_AGENT = "ProjectDesk/0.19.1";
 const LONG_POLL_TIMEOUT_MS = 35_000;
 const API_TIMEOUT_MS = 15_000;
 const MAX_SEEN_IDS = 500;
@@ -29,12 +30,28 @@ interface BridgeState {
   seen_ids?: string[];
 }
 
+interface IlinkMediaRef {
+  encrypt_query_param?: string;
+  aes_key?: string;
+  full_url?: string;
+}
+
 interface WeixinMessageItem {
   type?: number;
   text_item?: { text?: string };
-  voice_item?: { text?: string };
-  file_item?: { file_name?: string };
+  image_item?: { media?: IlinkMediaRef; aeskey?: string };
+  video_item?: { media?: IlinkMediaRef; aeskey?: string };
+  voice_item?: { text?: string; media?: IlinkMediaRef };
+  file_item?: { file_name?: string; media?: IlinkMediaRef; aeskey?: string };
   ref_msg?: { title?: string };
+}
+
+interface RelayAttachment {
+  id: string;
+  kind: "image" | "video" | "audio" | "file";
+  name?: string;
+  mime?: string;
+  url?: string;
 }
 
 interface WeixinMessage {
@@ -389,12 +406,321 @@ async function runLogin(stateFile: string): Promise<void> {
   }
 }
 
+function decryptIlinkMedia(buf: Buffer, aesKeyStr?: string): Buffer {
+  if (!aesKeyStr?.trim()) return buf;
+  const raw = aesKeyStr.trim();
+  const key = /^[0-9a-fA-F]{32}$/.test(raw)
+    ? Buffer.from(raw, "hex")
+    : Buffer.from(raw, "base64").subarray(0, 16);
+  if (key.length !== 16) return buf;
+  const decipher = crypto.createDecipheriv("aes-128-ecb", key, null);
+  decipher.setAutoPadding(true);
+  return Buffer.concat([decipher.update(buf), decipher.final()]);
+}
+
+async function downloadIlinkMedia(media?: IlinkMediaRef, aeskeyFallback?: string): Promise<Buffer | null> {
+  if (!media) return null;
+  const targetUrl =
+    media.full_url?.trim() ||
+    (media.encrypt_query_param
+      ? `https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
+      : "");
+  if (!targetUrl) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    const res = await fetch(targetUrl, { signal: controller.signal });
+    if (!res.ok) return null;
+    const raw = Buffer.from(await res.arrayBuffer());
+    const key = media.aes_key || aeskeyFallback;
+    if (!key) return raw;
+    try {
+      return decryptIlinkMedia(raw, key);
+    } catch {
+      return raw;
+    }
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function guessMime(filename: string): string {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".mp4") return "video/mp4";
+  if (ext === ".mov") return "video/quicktime";
+  if (ext === ".mp3") return "audio/mpeg";
+  if (ext === ".silk" || ext === ".amr") return "audio/amr";
+  if (ext === ".wav") return "audio/wav";
+  if (ext === ".txt") return "text/plain";
+  if (ext === ".json") return "application/json";
+  if (ext === ".xml") return "application/xml";
+  return "application/octet-stream";
+}
+
+function extractZipEntries(zipBuf: Buffer): Array<{ name: string; data: Buffer }> {
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  // Find End of Central Directory (0x06054b50)
+  let eocd = -1;
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65558); i -= 1) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd === -1) return entries;
+
+  const totalEntries = zipBuf.readUInt16LE(eocd + 10);
+  let offset = zipBuf.readUInt32LE(eocd + 16);
+
+  for (let i = 0; i < totalEntries && offset + 46 <= zipBuf.length; i += 1) {
+    if (zipBuf.readUInt32LE(offset) !== 0x02014b50) break;
+    const method = zipBuf.readUInt16LE(offset + 10);
+    const compSize = zipBuf.readUInt32LE(offset + 20);
+    const nameLen = zipBuf.readUInt16LE(offset + 28);
+    const extraLen = zipBuf.readUInt16LE(offset + 30);
+    const commentLen = zipBuf.readUInt16LE(offset + 32);
+    const localHeaderOffset = zipBuf.readUInt32LE(offset + 42);
+    const name = zipBuf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    offset += 46 + nameLen + extraLen + commentLen;
+
+    if (name.endsWith("/") || localHeaderOffset + 30 > zipBuf.length) continue;
+    if (zipBuf.readUInt32LE(localHeaderOffset) !== 0x04034b50) continue;
+    const localNameLen = zipBuf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = zipBuf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compSize > zipBuf.length) continue;
+    const compData = zipBuf.subarray(dataStart, dataStart + compSize);
+    try {
+      const data = method === 0 ? compData : method === 8 ? zlib.inflateRawSync(compData) : null;
+      if (data) entries.push({ name, data });
+    } catch {
+      // skip corrupt entry
+    }
+  }
+  return entries;
+}
+
+async function uploadMediaToDesk(params: {
+  apiUrl: string;
+  apiToken: string;
+  data: Buffer;
+  mime: string;
+  name: string;
+}): Promise<string | null> {
+  if (params.data.byteLength === 0 || params.data.byteLength > 1_800_000) {
+    return null;
+  }
+  try {
+    const res = await fetch(`${params.apiUrl.replace(/\/$/, "")}/api/v1/media`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${params.apiToken}`,
+      },
+      body: JSON.stringify({
+        mime: params.mime,
+        name: params.name,
+        data_base64: params.data.toString("base64"),
+      }),
+    });
+    if (!res.ok) return null;
+    const out = (await res.json().catch(() => null)) as { url?: string } | null;
+    return out?.url ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function transcribeVoiceOnDesk(params: {
+  apiUrl: string;
+  apiToken: string;
+  data: Buffer;
+  mime: string;
+}): Promise<string> {
+  try {
+    const res = await fetch(`${params.apiUrl.replace(/\/$/, "")}/api/v1/media/transcribe`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${params.apiToken}`,
+      },
+      body: JSON.stringify({
+        mime: params.mime,
+        data_base64: params.data.toString("base64"),
+      }),
+    });
+    if (!res.ok) return "";
+    const out = (await res.json().catch(() => null)) as { text?: string } | null;
+    return out?.text?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+async function extractMessageWithMedia(
+  msg: WeixinMessage,
+  apiUrl: string,
+  apiToken: string
+): Promise<{ text: string; attachments: RelayAttachment[] }> {
+  const parts: string[] = [];
+  const attachments: RelayAttachment[] = [];
+
+  for (const item of msg.item_list ?? []) {
+    const prefix = item.ref_msg?.title ? `[引用: ${item.ref_msg.title}] ` : "";
+    switch (item.type) {
+      case 1:
+        if (item.text_item?.text?.trim()) {
+          parts.push(`${prefix}${item.text_item.text.trim()}`);
+        }
+        break;
+      case 2: {
+        parts.push(`${prefix}[图片消息]`);
+        const buf = await downloadIlinkMedia(item.image_item?.media, item.image_item?.aeskey);
+        if (buf) {
+          const url = await uploadMediaToDesk({
+            apiUrl,
+            apiToken,
+            data: buf,
+            mime: "image/jpeg",
+            name: `wx-img-${Date.now()}.jpg`,
+          });
+          if (url) {
+            attachments.push({ id: crypto.randomUUID(), kind: "image", mime: "image/jpeg", url });
+          }
+        }
+        break;
+      }
+      case 3: {
+        let transcript = item.voice_item?.text?.trim() || "";
+        if (!transcript && item.voice_item?.media) {
+          const buf = await downloadIlinkMedia(item.voice_item.media);
+          if (buf) {
+            transcript = await transcribeVoiceOnDesk({
+              apiUrl,
+              apiToken,
+              data: buf,
+              mime: "audio/amr",
+            });
+            const url = await uploadMediaToDesk({
+              apiUrl,
+              apiToken,
+              data: buf,
+              mime: "audio/amr",
+              name: `wx-voice-${Date.now()}.amr`,
+            });
+            if (url) {
+              attachments.push({ id: crypto.randomUUID(), kind: "audio", mime: "audio/amr", url });
+            }
+          }
+        }
+        parts.push(`${prefix}${transcript || "[语音消息]"}`);
+        break;
+      }
+      case 4: {
+        const fileName = item.file_item?.file_name?.trim() || "未命名";
+        const buf = await downloadIlinkMedia(item.file_item?.media, item.file_item?.aeskey);
+        if (buf && fileName.toLowerCase().endsWith(".zip") && /聊天记录/.test(fileName)) {
+          const entries = extractZipEntries(buf);
+          const zipTexts: string[] = [];
+          let uploadedCount = 0;
+          for (const entry of entries) {
+            const lower = entry.name.toLowerCase();
+            if (/\.(txt|json|xml|md)$/i.test(lower)) {
+              const snippet = entry.data.toString("utf8").trim();
+              if (snippet) zipTexts.push(snippet.slice(0, 6000));
+            } else if (/\.(png|jpe?g|gif|webp|mp4|mov)$/i.test(lower) && uploadedCount < 6) {
+              const mime = guessMime(entry.name);
+              const url = await uploadMediaToDesk({
+                apiUrl,
+                apiToken,
+                data: entry.data,
+                mime,
+                name: path.basename(entry.name),
+              });
+              if (url) {
+                uploadedCount += 1;
+                attachments.push({
+                  id: crypto.randomUUID(),
+                  kind: mime.startsWith("video/") ? "video" : "image",
+                  name: path.basename(entry.name),
+                  mime,
+                  url,
+                });
+              }
+            }
+          }
+          parts.push(
+            zipTexts.length > 0
+              ? `${prefix}${zipTexts.join("\n")}`
+              : `${prefix}[合并转发: ${fileName}（含 ${entries.length} 个文件）]`
+          );
+        } else {
+          parts.push(`${prefix}[文件: ${fileName}]`);
+          if (buf) {
+            const mime = guessMime(fileName);
+            const url = await uploadMediaToDesk({
+              apiUrl,
+              apiToken,
+              data: buf,
+              mime,
+              name: fileName,
+            });
+            if (url) {
+              attachments.push({
+                id: crypto.randomUUID(),
+                kind: mime.startsWith("image/")
+                  ? "image"
+                  : mime.startsWith("video/")
+                    ? "video"
+                    : mime.startsWith("audio/")
+                      ? "audio"
+                      : "file",
+                name: fileName,
+                mime,
+                url,
+              });
+            }
+          }
+        }
+        break;
+      }
+      case 5: {
+        parts.push(`${prefix}[视频消息]`);
+        const buf = await downloadIlinkMedia(item.video_item?.media, item.video_item?.aeskey);
+        if (buf) {
+          const url = await uploadMediaToDesk({
+            apiUrl,
+            apiToken,
+            data: buf,
+            mime: "video/mp4",
+            name: `wx-video-${Date.now()}.mp4`,
+          });
+          if (url) {
+            attachments.push({ id: crypto.randomUUID(), kind: "video", mime: "video/mp4", url });
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return { text: parts.join("\n").trim(), attachments };
+}
+
 async function relayToProjectDesk(params: {
   apiUrl: string;
   apiToken: string;
   sender: string;
   text: string;
   externalMsgId: string;
+  attachments?: RelayAttachment[];
 }): Promise<boolean> {
   const title = (params.text.split(/\r?\n/)[0] ?? "微信消息").slice(0, 60);
   const res = await fetch(`${params.apiUrl.replace(/\/$/, "")}/webhooks/wechat/relay`, {
@@ -409,6 +735,7 @@ async function relayToProjectDesk(params: {
       raw_text: params.text,
       device_name: "微信 ClawBot",
       external_msg_id: params.externalMsgId,
+      ...(params.attachments?.length ? { attachments: params.attachments } : {}),
     }),
   });
   if (!res.ok) {
@@ -540,7 +867,8 @@ async function runDaemon(stateFile: string): Promise<void> {
       const msgId = String(msg.message_id || msg.seq || "");
       if (msgId && seen.has(msgId)) continue;
 
-      const text = extractMessageText(msg);
+      const extracted = await extractMessageWithMedia(msg, apiUrl, apiToken);
+      const text = extracted.text || extractMessageText(msg);
       if (!text) {
         if (msgId) {
           markSeen(msgId);
@@ -556,6 +884,7 @@ async function runDaemon(stateFile: string): Promise<void> {
         sender: msg.from_user_id,
         text,
         externalMsgId: externalId,
+        attachments: extracted.attachments,
       });
 
       if (ok) {
