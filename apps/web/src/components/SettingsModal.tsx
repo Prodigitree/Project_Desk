@@ -41,7 +41,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.24.0";
+const CURRENT_VERSION = "0.24.1";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =

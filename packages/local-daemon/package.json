@@ -1,6 +1,6 @@
 {
   "name": "@project-desk/local-daemon",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "private": true,
   "type": "module",
   "description": "Zero-dependency local CLI auto-listener daemon for Project Desk (Antigravity / Codex / Gemini CLI)",

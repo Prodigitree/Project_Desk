@@ -136,6 +136,91 @@ const SOURCE_PILLS: Record<string, string> = {
   api: "API",
 };
 
+function parseLegacyCollabContent(msg: CollabMessage): {
+  text: string;
+  legacyImageCount: number;
+  isWechatZipPlaceholder: boolean;
+  zipFileName: string;
+} {
+  let raw = (msg.content || "").trim();
+  let legacyImageCount = 0;
+
+  // 1. Legacy Feishu post raw JSON
+  const postMatch = raw.match(/^飞书post消息\s*\n(\{[\s\S]*\})$/);
+  if (postMatch) {
+    try {
+      const obj = JSON.parse(postMatch[1]) as {
+        title?: string;
+        content?: Array<Array<Record<string, unknown>>>;
+      };
+      const lines: string[] = [];
+      if (obj.title && obj.title.trim()) lines.push(obj.title.trim());
+      if (Array.isArray(obj.content)) {
+        for (const row of obj.content) {
+          if (!Array.isArray(row)) continue;
+          const parts: string[] = [];
+          for (const block of row) {
+            if (block.tag === "text" && typeof block.text === "string") {
+              parts.push(block.text);
+            } else if (block.tag === "img") {
+              legacyImageCount += 1;
+            }
+          }
+          const line = parts.join("").trim();
+          if (line) lines.push(line);
+        }
+      }
+      return {
+        text: lines.join("\n"),
+        legacyImageCount,
+        isWechatZipPlaceholder: false,
+        zipFileName: "",
+      };
+    } catch {
+      // fall through
+    }
+  }
+
+  // 2. Legacy Feishu image raw JSON
+  if (/^飞书image消息\s*\n\{[\s\S]*\}$/.test(raw)) {
+    return {
+      text: "",
+      legacyImageCount: 1,
+      isWechatZipPlaceholder: false,
+      zipFileName: "",
+    };
+  }
+
+  // 3. Deduplicate legacy 2-line WeChat messages
+  if (msg.source === "wechat") {
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 2 && lines[0] === lines[1]) {
+      raw = lines[0];
+    }
+  }
+
+  // 4. Clean legacy WeChat merged-chat .zip placeholder
+  const zipMatch = raw.match(/^\[文件:\s*(聊天记录_[^\]]+\.zip)\]$/);
+  if (zipMatch && !msg.metadata?.merged_chat) {
+    return {
+      text: "",
+      legacyImageCount: 0,
+      isWechatZipPlaceholder: true,
+      zipFileName: zipMatch[1],
+    };
+  }
+
+  return {
+    text: raw,
+    legacyImageCount: 0,
+    isWechatZipPlaceholder: false,
+    zipFileName: "",
+  };
+}
+
 function normalizeChatNode(node: Record<string, unknown>) {
   const sender = String(
     node.sender ?? node.author ?? node.name ?? node.from ?? "成员"
@@ -1100,6 +1185,8 @@ export function CollabView({
                 : matchedMember?.label ||
                   resolveActorLabel(msg.sender, enabledMembers);
               const sourcePill = SOURCE_PILLS[msg.source];
+              const parsedContent = parseLegacyCollabContent(msg);
+              const hasAttachments = Boolean(msg.metadata?.attachments?.length);
               return (
                 <div
                   key={msg.id}
@@ -1230,9 +1317,28 @@ export function CollabView({
                       </span>
                     </div>
 
-                    <div className="mt-0.5 text-sm text-desk-ink/95 whitespace-pre-wrap break-words leading-relaxed">
-                      {msg.content}
-                    </div>
+                    {parsedContent.text && (
+                      <div className="mt-0.5 text-sm text-desk-ink/95 whitespace-pre-wrap break-words leading-relaxed">
+                        {parsedContent.text}
+                      </div>
+                    )}
+
+                    {!hasAttachments && parsedContent.legacyImageCount > 0 && (
+                      <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-desk-border bg-desk-bg px-2.5 py-1 text-xs text-desk-muted">
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>历史图片消息 × {parsedContent.legacyImageCount}</span>
+                      </div>
+                    )}
+
+                    {parsedContent.isWechatZipPlaceholder && (
+                      <div className="mt-1.5 inline-flex flex-wrap items-center gap-2 rounded-lg border border-desk-border bg-desk-bg px-2.5 py-1.5 text-xs text-desk-ink">
+                        <FileText className="w-3.5 h-3.5 text-desk-muted" />
+                        <span className="font-mono">{parsedContent.zipFileName}</span>
+                        <span className="text-[11px] text-desk-muted">
+                          旧版未解压 · 更新 VPS 微信服务后自动拆解
+                        </span>
+                      </div>
+                    )}
 
                     {msg.metadata?.attachments && msg.metadata.attachments.length > 0 && (
                       <AttachmentStrip
