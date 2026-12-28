@@ -1,9 +1,10 @@
 {
   "name": "@project-desk/desktop",
-  "version": "0.25.13",
+  "version": "0.25.14",
   "private": true,
   "type": "module",
   "scripts": {
+    "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
     "android:init": "tauri android init",
