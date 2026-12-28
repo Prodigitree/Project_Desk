@@ -10,16 +10,22 @@
 .
 ├── .github/workflows/      # CI 校验 & Win/Mac/Android 自动构建发布流水线
 ├── apps/
-│   ├── api/                # Cloudflare Workers + D1 + Hono REST API + 国内更新加速代理
-│   │   ├── migrations/     # 0001_init.sql（三级模型 + 双层日志 + 日程/提醒）
-│   │   └── src/            # 业务路由、/updates 代理与集成测试
+│   ├── api/                # Cloudflare Workers + D1 + R2 + Hono REST API + 国内更新加速代理
+│   │   ├── migrations/     # 数据库迁移脚本（三级模型 + 双层日志 + 记忆 + 协作消息 + 日程/提醒）
+│   │   └── src/            # 业务路由、在线远程 MCP (/mcp)、/updates 代理与集成测试
 │   ├── web/                # Web / PWA 主应用（React + Vite + Tailwind CSS，纯中文）
-│   └── desktop/            # Tauri v2 跨端客户端骨架（Windows / macOS / Android）
+│   └── desktop/            # Tauri v2 跨端客户端（Windows / Android；macOS 可按需启用）
 ├── packages/
-│   ├── shared/             # @project-desk/shared（Zod Schema + 中国工作日/调休引擎）
-│   └── mcp-server/         # @project-desk/mcp-server（标准 stdio MCP Server）
-└── docs/
-    └── architecture.md     # v4 架构与需求定稿规格书
+│   ├── shared/             # @project-desk/shared（Zod Schema + 中国工作日/节假日引擎 + 嵌套聊天解析）
+│   ├── mcp-server/         # @project-desk/mcp-server（标准 stdio MCP Server）
+│   ├── feishu-bridge/      # @project-desk/feishu-bridge（飞书长连接/事件桥接）
+│   ├── wechat-clawbot/     # @project-desk/wechat-clawbot（微信 ClawBot iLink 轻量桥接）
+│   └── local-daemon/       # @project-desk/local-daemon（本地 CLI 自动监听与流式回写）
+├── docs/
+│   ├── architecture.md     # v4 架构与需求定稿规格书
+│   ├── hub-architecture.md # 中枢架构说明
+│   └── integrations.md     # 微信与飞书协议接入指南
+└── CHANGELOG.md            # 版本更新记录
 ```
 
 ## 快速开始（本地开发与验证）
@@ -68,9 +74,9 @@ npm run dev:web
 ### 在线远程 MCP（供云端 Agent / 微信 / 飞书等 24/7 接入）
 
 - **Endpoint**：`POST https://desk.prodigitree.cc/mcp`（备用源站 `https://project-desk-api.prodigitree.workers.dev/mcp`）
-- **鉴权**：`Authorization: Bearer <API_TOKEN>`
-- **协议**：Streamable HTTP JSON-RPC 2.0（支持 `initialize`、`tools/list`、`tools/call`）
-- **内置工具**：全局快照（含共享记忆）、任务读写、跨 AI 共享记忆读写、微信/飞书嵌套聊天记录入库、工作日历与手动覆盖、双层日志查询。
+- **鉴权**：支持 `Authorization: Bearer <API_TOKEN>` 或 URL 参数 `?token=<API_TOKEN>`
+- **协议**：Streamable HTTP JSON-RPC 2.0（支持 `initialize`、`tools/list`、`tools/call`、`notifications/*`）
+- **内置工具（24 项）**：全局快照（含共享记忆）、任务树与日程事件读写、跨 AI 共享记忆读写、协作讨论室消息读写（`desk_post_collab` 支持 `reply_to_id`）、微信/飞书嵌套聊天记录入库、工作日历与手动覆盖、双层日志查询等。
 
 ## 部署到 Cloudflare（Workers + D1 + Pages）
 
@@ -92,9 +98,10 @@ npx wrangler pages deploy dist --project-name=project-desk-web
 
 ## 多平台自动发布与端内更新
 
-本仓库为 **单公开仓（Public）**，推送形如 `v0.3.0` 的 Git Tag 后，`release.yml` 会自动通过 GitHub Actions 云端编译：
-- Windows 安装包 & macOS Universal 安装包
-- Android `.apk`
+本仓库为 **单公开仓（Public）**，推送形如 `v0.25.14` 的 Git Tag 后，`.github/workflows/release.yml` 会自动通过 GitHub Actions 云端编译：
+- Windows 安装包（`.exe` / `.msi`，透明底暖金星芒图标）
+- Android `.apk`（当前使用 `--debug` 自动签名，可直接安装到手机）
+- macOS 构建已就绪（当前流水线暂跳过，按需启用）
 
 所有更新包均可通过 Cloudflare Workers 代理接口（`/updates/latest.json`、`/updates/android.json`、`/updates/download/:tag/:asset`）在国内网络加速分发。
 
@@ -102,11 +109,14 @@ npx wrangler pages deploy dist --project-name=project-desk-web
 
 - [x] **Phase 1 (v0.1.0)**：Cloudflare 云端数据底座 + 双层日志 + 工作日历（含手动请假覆盖）+ Project Desk MCP & REST API
 - [x] **Phase 2 (v0.2.0)**：Web / PWA 主应用（项目组筛选看板 + 日常 To-Do + 项目简报/决策与一键复制 AI 快照 + 14 天工作日覆盖 + 双层日志 + 防轰炸提醒路由 + 离线只读缓存）
-- [x] **Phase 3 (v0.3.0)**：单公开仓切换 + Cloudflare 国内更新加速代理 + 应用内检查更新 + Tauri v2 跨端客户端骨架 + GitHub Actions CI & Win/Mac/Android 发布流水线
-- [x] **Phase 4 (v0.4.0–v0.10.0)**：桌面小组件 v1、多层树形多维任务表、跨 AI 共享记忆、在线/本地双 MCP（含 `@多AI` 协作讨论室）、微信/飞书协议接入、设置中心（圆角下拉/时区/别名映射）、项目编辑与日程提醒、桌面端更新地址修正及全量备份导出（含 `memories` 与 `collab_messages`）
+- [x] **Phase 3 (v0.3.0)**：单公开仓切换 + Cloudflare 国内更新加速代理 + 应用内检查更新 + Tauri v2 跨端客户端骨架 + GitHub Actions CI & 发布流水线
+- [x] **Phase 4 (v0.4.0–v0.10.0)**：桌面小组件 v1、多层树形多维任务表、跨 AI 共享记忆、在线/本地双 MCP（含 `@多AI` 协作讨论室）、微信/飞书协议接入、设置中心、项目编辑与日程提醒及全量备份导出
+- [x] **Phase 5 (v0.11.0–v0.20.1)**：控制塔视图、多模型价格/额度探针、Devin 协同闭环、微信 ClawBot 轻量桥接、Cloudflare R2 零超额媒体存储（8 GB 硬上限）、本地 CLI 自动监听与流式进度条
+- [x] **Phase 6 (v0.21.0–v0.25.14)**：路由池与思考深度架构、项目群分 Tab 与可视化共享记忆、连续滚动日历与法定节假日同步、全屏协作讨论室与连接体检、对齐任务表三种完整层级视图、暖金星芒全端图标体系与 Win/Android 打包修复
 
 ## 文档
 
+- [更新日志（CHANGELOG.md）](CHANGELOG.md)
 - [架构与需求定稿规格书](docs/architecture.md)
 - [中枢架构说明（v0.13.0）](docs/hub-architecture.md)
 - [微信与飞书协议接入指南（v0.7.0）](docs/integrations.md)
