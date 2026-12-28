@@ -62,4 +62,4 @@
 
 ## 5. 国内加速与无外网设备更新
 
-参考 [docs/edgeone-deploy.md](edgeone-deploy.md)：数据库与后端保留在 Cloudflare，前端可通过腾讯云 EdgeOne Pages 在前面做国内同源代理（覆盖 `/api/*`、`/webhooks/*`、`/mcp`、`/updates/*`、`/health`）。
+数据库与后端保留在 Cloudflare，前端与全部接口（`/`、`/api/*`、`/webhooks/*`、`/mcp`、`/updates/*`、`/health`）通过自定义域名 + VPS Caddy HTTPS 在前面做国内同源反向代理，并透传 `X-Forwarded-Origin` 以改写客户端更新下载地址。

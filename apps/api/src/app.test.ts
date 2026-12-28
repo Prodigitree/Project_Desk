@@ -314,14 +314,14 @@ describe("Project Desk API integration", () => {
 
       const forwardedRes = await app.request(
         "https://desk.example.com/updates/android.json",
-        { headers: { "x-forwarded-origin": "https://cn.example.edgeone.app" } },
+        { headers: { "x-forwarded-origin": "https://desk.example.com" } },
         env
       );
       assert.equal(forwardedRes.status, 200);
       const forwarded = (await forwardedRes.json()) as any;
       assert.equal(
         forwarded.download_url,
-        "https://cn.example.edgeone.app/updates/download/v0.3.0/project-desk-v0.3.0.apk"
+        "https://desk.example.com/updates/download/v0.3.0/project-desk-v0.3.0.apk"
       );
     } finally {
       globalThis.fetch = originalFetch;

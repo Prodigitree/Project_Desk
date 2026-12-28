@@ -110,4 +110,3 @@ npx wrangler pages deploy dist --project-name=project-desk-web
 - [架构与需求定稿规格书](docs/architecture.md)
 - [中枢架构说明（v0.13.0）](docs/hub-architecture.md)
 - [微信与飞书协议接入指南（v0.7.0）](docs/integrations.md)
-- [腾讯云 EdgeOne Pages 国内加速与无外网更新指南](docs/edgeone-deploy.md)
