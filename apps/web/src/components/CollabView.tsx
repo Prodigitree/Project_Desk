@@ -481,78 +481,120 @@ function AttachmentStrip({
   );
 }
 
-function TriageSuggestionCard({
-  actions,
-  onConfirm,
-  onRevert,
-  onInspect,
-  detailed = false,
-}: {
-  actions: CollabTriageAction[];
-  onConfirm: (actionId: string) => void;
-  onRevert: (actionId: string) => void;
-  onInspect?: () => void;
-  detailed?: boolean;
-}) {
+function formatStandardTriageItem(
+  a: CollabTriageAction,
+  msgContent = ""
+): { badge: string; title: string; isChatOnly: boolean } {
   const actionLabel: Record<string, string> = {
     create_task: "创建任务",
     dispatch_ai: "指派 AI",
     save_memory: "沉淀记忆",
     chat_only: "仅作记录",
   };
-  const actionable = detailed
-    ? actions
-    : actions.filter((a) => a.action !== "chat_only");
+  const combined = `${msgContent} ${a.title || ""} ${a.reason || ""}`;
+  if (
+    a.action === "chat_only" &&
+    /含\s*0\s*个文件|空压缩包|0\s*个文件/.test(combined)
+  ) {
+    return {
+      badge: "仅作记录",
+      title: "空压缩包（无可拆解内容）",
+      isChatOnly: true,
+    };
+  }
+  const rawTitle = (
+    a.title ||
+    a.summary ||
+    (a.target_ai ? `@${a.target_ai}` : "")
+  ).trim();
+  return {
+    badge: actionLabel[a.action] || a.action,
+    title: rawTitle.slice(0, 32),
+    isChatOnly: a.action === "chat_only",
+  };
+}
 
-  if (actionable.length === 0) return null;
+function TriageSuggestionCard({
+  actions,
+  msgContent = "",
+  onConfirm,
+  onRevert,
+  onInspect,
+  detailed = false,
+}: {
+  actions: CollabTriageAction[];
+  msgContent?: string;
+  onConfirm: (actionId: string) => void;
+  onRevert: (actionId: string) => void;
+  onInspect?: () => void;
+  detailed?: boolean;
+}) {
+  if (actions.length === 0) return null;
 
   if (!detailed) {
     return (
-      <div className="rounded-xl border border-desk-accent/25 bg-desk-accent/5 px-2.5 py-2 space-y-1.5">
-        <div className="flex items-center justify-between gap-2 text-[0.6875rem] font-medium text-desk-accent">
-          <span className="inline-flex items-center gap-1">
-            <Sparkles className="w-3 h-3 shrink-0" /> 评审拆解建议
-          </span>
-          {onInspect && (
-            <button
-              type="button"
-              onClick={onInspect}
-              className="text-[0.6875rem] text-desk-muted hover:text-desk-ink"
+      <div className="rounded-xl border border-desk-accent/25 bg-desk-accent/5 px-3 py-2 space-y-1.5">
+        {actions.map((a, i) => {
+          const fmt = formatStandardTriageItem(a, msgContent);
+          return (
+            <div
+              key={a.id || i}
+              className="flex items-center justify-between gap-2 text-[0.75rem]"
             >
-              详情 →
-            </button>
-          )}
-        </div>
-        {actionable.map((a, i) => (
-          <div
-            key={a.id || i}
-            className="flex items-center justify-between gap-2 text-[0.75rem]"
-          >
-            <div className="min-w-0 flex items-center gap-1">
-              <span className="font-medium text-desk-ink shrink-0">
-                [{actionLabel[a.action] || a.action}]
-              </span>
-              <span className="text-desk-ink/90 truncate">
-                {a.title || a.summary || (a.target_ai ? `@${a.target_ai}` : "")}
-              </span>
-            </div>
-            <div className="shrink-0 flex items-center gap-1">
-              {a.id && a.status === "confirmed" ? (
-                <span className="text-[0.6875rem] text-emerald-600">已入库</span>
-              ) : a.id && a.status === "reverted" ? (
-                <span className="text-[0.6875rem] text-desk-muted">已撤销</span>
-              ) : a.id ? (
-                <button
-                  type="button"
-                  onClick={() => onConfirm(a.id!)}
-                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[0.6875rem] font-medium hover:opacity-90"
+              <div className="min-w-0 flex items-center gap-1.5">
+                <Sparkles
+                  className={`w-3 h-3 shrink-0 ${
+                    fmt.isChatOnly ? "text-desk-muted" : "text-desk-accent"
+                  }`}
+                />
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.2 text-[0.6875rem] font-medium ${
+                    fmt.isChatOnly
+                      ? "bg-desk-surface text-desk-muted ring-1 ring-desk-border"
+                      : "bg-desk-accent/15 text-desk-accent"
+                  }`}
                 >
-                  <Check className="w-2.5 h-2.5" /> 确认
-                </button>
-              ) : null}
+                  {fmt.badge}
+                </span>
+                <span
+                  className={`truncate ${
+                    fmt.isChatOnly ? "text-desk-muted" : "text-desk-ink/90"
+                  }`}
+                  title={fmt.title}
+                >
+                  {fmt.title}
+                </span>
+              </div>
+              {!fmt.isChatOnly && (
+                <div className="shrink-0 flex items-center gap-1">
+                  {a.id && a.status === "confirmed" ? (
+                    <span className="text-[0.6875rem] text-emerald-600">已入库</span>
+                  ) : a.id && a.status === "reverted" ? (
+                    <span className="text-[0.6875rem] text-desk-muted">已撤销</span>
+                  ) : a.id ? (
+                    <button
+                      type="button"
+                      onClick={() => onConfirm(a.id!)}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[0.6875rem] font-medium hover:opacity-90"
+                    >
+                      <Check className="w-2.5 h-2.5" /> 确认
+                    </button>
+                  ) : null}
+                  {onInspect && (
+                    <button
+                      type="button"
+                      onClick={onInspect}
+                      className="text-[0.6875rem] text-desk-muted hover:text-desk-ink px-1"
+                      title="查看详情"
+                    >
+                      详情
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   }
@@ -562,56 +604,57 @@ function TriageSuggestionCard({
       <div className="text-[0.75rem] font-semibold text-desk-accent flex items-center gap-1">
         <Sparkles className="w-3.5 h-3.5" /> 在线评审拆解建议
       </div>
-      {actionable.map((a, i) => (
-        <div
-          key={a.id || i}
-          className="flex flex-col gap-1.5 text-[0.75rem] bg-desk-surface rounded-lg px-3 py-2 border border-desk-border"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <span className="font-semibold text-desk-ink mr-1.5">
-                [{actionLabel[a.action] || a.action}]
-              </span>
-              <span className="text-desk-ink/90">
-                {a.title || a.summary || (a.target_ai ? `@${a.target_ai}` : "")}
-              </span>
+      {actions.map((a, i) => {
+        const fmt = formatStandardTriageItem(a, msgContent);
+        return (
+          <div
+            key={a.id || i}
+            className="flex flex-col gap-1.5 text-[0.75rem] bg-desk-surface rounded-lg px-3 py-2 border border-desk-border"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="font-semibold text-desk-ink mr-1.5">
+                  [{fmt.badge}]
+                </span>
+                <span className="text-desk-ink/90">{fmt.title}</span>
+              </div>
+              {!fmt.isChatOnly && a.id && (
+                <div className="shrink-0 flex items-center gap-1">
+                  {a.status === "confirmed" ? (
+                    <>
+                      <span className="text-[0.6875rem] text-emerald-600">已入库</span>
+                      {a.created_entity_id && (
+                        <button
+                          type="button"
+                          onClick={() => onRevert(a.id!)}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-desk-border text-[0.6875rem] text-desk-muted hover:text-desk-ink"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" /> 撤销
+                        </button>
+                      )}
+                    </>
+                  ) : a.status === "reverted" ? (
+                    <span className="text-[0.6875rem] text-desk-muted">已撤销</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onConfirm(a.id!)}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[0.6875rem] font-medium hover:opacity-90"
+                    >
+                      <Check className="w-2.5 h-2.5" /> 确认入库
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            {a.id && (
-              <div className="shrink-0 flex items-center gap-1">
-                {a.status === "confirmed" ? (
-                  <>
-                    <span className="text-[0.6875rem] text-emerald-600">已入库</span>
-                    {a.created_entity_id && (
-                      <button
-                        type="button"
-                        onClick={() => onRevert(a.id!)}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-desk-border text-[0.6875rem] text-desk-muted hover:text-desk-ink"
-                      >
-                        <RotateCcw className="w-2.5 h-2.5" /> 撤销
-                      </button>
-                    )}
-                  </>
-                ) : a.status === "reverted" ? (
-                  <span className="text-[0.6875rem] text-desk-muted">已撤销</span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onConfirm(a.id!)}
-                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-desk-accent text-desk-accentFg text-[0.6875rem] font-medium hover:opacity-90"
-                  >
-                    <Check className="w-2.5 h-2.5" /> 确认入库
-                  </button>
-                )}
+            {a.reason && (
+              <div className="text-[0.75rem] text-desk-muted leading-relaxed">
+                {a.reason}
               </div>
             )}
           </div>
-          {a.reason && (
-            <div className="text-[0.75rem] text-desk-muted leading-relaxed">
-              {a.reason}
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -891,6 +934,15 @@ export function CollabView({
     pinBottomUntilRef.current = Date.now() + 2500;
     loadMessages();
   }, [loadMessages]);
+
+  useEffect(() => {
+    if (!inspectedMsgId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInspectedMsgId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectedMsgId]);
 
   useEffect(() => {
     setInspectedMsgId(null);
@@ -1330,10 +1382,13 @@ export function CollabView({
                 | undefined;
               const hasMergedChat = Boolean(mergedNodes && mergedNodes.length > 0);
               const isInspected = inspectedMsgId === msg.id;
-              const actionableTriage = (
-                (msg.metadata?.triage as CollabTriageAction[] | undefined) ?? []
-              ).filter((a) => a.action !== "chat_only");
-              const hasActionableTriage = actionableTriage.length > 0;
+              const allTriage =
+                (msg.metadata?.triage as CollabTriageAction[] | undefined) ?? [];
+              const hasTriage = allTriage.length > 0;
+              const showSender = settings.collabShowSender !== false;
+              const showSource = settings.collabShowSource !== false && Boolean(sourcePill);
+              const showTime = settings.collabShowTime !== false;
+              const showMetaRow = showSender || showSource || showTime;
               return (
                 <div
                   key={msg.id}
@@ -1461,33 +1516,39 @@ export function CollabView({
                   {/* Body + optional right-side triage suggestion */}
                   <div
                     className={`flex-1 min-w-0 ${
-                      !isHuman && hasActionableTriage
-                        ? "flex flex-col xl:flex-row xl:items-start xl:justify-between gap-3"
+                      !isHuman && hasTriage
+                        ? "flex flex-col xl:flex-row xl:items-start gap-4"
                         : ""
                     }`}
                   >
                     <div
                       className={`min-w-0 flex-1 ${
-                        isHuman ? "flex flex-col items-end" : ""
+                        isHuman ? "flex flex-col items-end" : "max-w-2xl"
                       }`}
                     >
-                      <div
-                        className={`flex items-center gap-2 ${
-                          isHuman ? "justify-end" : ""
-                        }`}
-                      >
-                        <span className="text-[0.8125rem] font-semibold text-desk-ink">
-                          {displayName}
-                        </span>
-                        {sourcePill && (
-                          <span className="px-1.5 py-0.2 rounded text-[0.6875rem] bg-desk-bg border border-desk-border text-desk-muted">
-                            {sourcePill}
-                          </span>
-                        )}
-                        <span className="text-[0.6875rem] text-desk-muted">
-                          {formatDateTimeInTz(msg.created_at, settings.timeZone)}
-                        </span>
-                      </div>
+                      {showMetaRow && (
+                        <div
+                          className={`flex items-center gap-2 ${
+                            isHuman ? "justify-end" : ""
+                          }`}
+                        >
+                          {showSender && (
+                            <span className="text-[0.8125rem] font-semibold text-desk-ink">
+                              {displayName}
+                            </span>
+                          )}
+                          {showSource && (
+                            <span className="px-1.5 py-0.2 rounded text-[0.6875rem] bg-desk-bg border border-desk-border text-desk-muted">
+                              {sourcePill}
+                            </span>
+                          )}
+                          {showTime && (
+                            <span className="text-[0.6875rem] text-desk-muted">
+                              {formatDateTimeInTz(msg.created_at, settings.timeZone)}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {!hasMergedChat && parsedContent.text && (
                         <div
@@ -1548,7 +1609,7 @@ export function CollabView({
                             </span>
                           </div>
                           <span className="shrink-0 text-[0.6875rem] text-desk-accent font-medium">
-                            {isInspected ? "查看中" : "在右侧查看 →"}
+                            {isInspected ? "查看中" : "点击查看 →"}
                           </span>
                         </div>
                         <div className="mt-1 space-y-0.5 pl-5">
@@ -1598,16 +1659,17 @@ export function CollabView({
                     {renderReactionBar(msg)}
                     </div>
 
-                    {hasActionableTriage && (
+                    {hasTriage && (
                       <div
                         className={
                           isHuman
                             ? "mt-1.5 w-full max-w-sm self-end"
-                            : "xl:w-[290px] xl:shrink-0 xl:self-start"
+                            : "xl:w-[300px] xl:shrink-0 xl:self-center"
                         }
                       >
                         <TriageSuggestionCard
-                          actions={msg.metadata!.triage as CollabTriageAction[]}
+                          actions={allTriage}
+                          msgContent={msg.content}
                           onInspect={() => setInspectedMsgId(msg.id)}
                           onConfirm={async (actionId) => {
                             if (!onConfirmTriage) return;
@@ -1717,9 +1779,10 @@ export function CollabView({
         const actorId = live?.actor || inspectedMsg.mentions?.[0];
         const actorLabel = actorId ? resolveActorLabel(actorId, enabledMembers) : undefined;
 
-        return (
-          <aside className="w-full md:w-[380px] xl:w-[420px] h-full min-h-0 shrink-0 border-l border-desk-border bg-desk-bg/35 flex flex-col overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-2 bg-desk-surface">
+        const viewerMode = settings.collabRecordViewer || "drawer";
+        const inspectorContent = (
+          <>
+            <div className="px-4 py-2.5 border-b border-desk-border flex items-center justify-between gap-2 bg-desk-surface shrink-0">
               <span className="text-[0.8125rem] font-semibold text-desk-ink">
                 消息详情
               </span>
@@ -1791,6 +1854,7 @@ export function CollabView({
               {inspectedMsg.metadata?.triage && inspectedMsg.metadata.triage.length > 0 && (
                 <TriageSuggestionCard
                   actions={inspectedMsg.metadata.triage as CollabTriageAction[]}
+                  msgContent={inspectedMsg.content}
                   detailed={true}
                   onConfirm={async (actionId) => {
                     if (!onConfirmTriage) return;
@@ -1830,6 +1894,28 @@ export function CollabView({
                 />
               )}
             </div>
+          </>
+        );
+
+        if (viewerMode === "modal") {
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4"
+              onClick={() => setInspectedMsgId(null)}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="animate-desk-pop-in flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-2xl"
+              >
+                {inspectorContent}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <aside className="w-full md:w-[380px] xl:w-[420px] h-full min-h-0 shrink-0 border-l border-desk-border bg-desk-bg/35 flex flex-col overflow-hidden">
+            {inspectorContent}
           </aside>
         );
       })()}

@@ -1414,6 +1414,34 @@ export async function runTriageForMessage(
   message: CollabMessage,
   autoConfirm = false
 ): Promise<{ actions: CollabTriageAction[]; updatedMessage: CollabMessage | null; error?: string }> {
+  const rawContent = (message.content || "").trim();
+  // Deterministic standardized result for empty merged-chat zip messages
+  if (
+    /\[合并转发:\s*[^\]\n]+（含\s*0\s*个文件）\]/.test(rawContent) ||
+    /^\[文件:\s*聊天记录_[^\]]+\.zip\]$/.test(rawContent)
+  ) {
+    const standardAction: CollabTriageAction = {
+      id: crypto.randomUUID(),
+      action: "chat_only",
+      title: "空压缩包（无可拆解内容）",
+      summary: "",
+      reason: "附件为空，请重新转发",
+      status: "pending",
+    };
+    const nextMeta: Record<string, unknown> = {
+      ...(message.metadata ?? {}),
+      triage: [standardAction],
+    };
+    await db
+      .prepare(`UPDATE collab_messages SET metadata_json = ? WHERE id = ?`)
+      .bind(JSON.stringify(nextMeta), message.id)
+      .run();
+    return {
+      actions: [standardAction],
+      updatedMessage: { ...message, metadata: nextMeta as any },
+    };
+  }
+
   const settings = await loadAppSettingsFromDb(db);
   const llm = resolveTriageLlm(settings);
   if (!llm) {
@@ -1437,8 +1465,10 @@ export async function runTriageForMessage(
     .join("\n");
 
   const systemPrompt = `你是 Project Desk 的在线分诊评审模型。请判断消息是否需要拆解为结构化动作，只输出严格 JSON：
-{"actions":[{"action":"create_task|dispatch_ai|save_memory|chat_only","title":"简短标题","project_id":null,"group_id":null,"priority":"p2","due_at":null,"target_ai":"","summary":"摘要或记忆内容","reason":"一句话判断理由"}]}
-注意：如果无法确定归属部门，group_id 必须为 null（不要默认塞进某个部门）。
+{"actions":[{"action":"create_task|dispatch_ai|save_memory|chat_only","title":"简短规范标题（<=16字）","project_id":null,"group_id":null,"priority":"p2","due_at":null,"target_ai":"","summary":"摘要或记忆内容","reason":"一句话判断理由"}]}
+注意：
+1. title 必须简短统一（不超过16个字），不要冗余复述。
+2. 如果无法确定归属部门，group_id 必须为 null（不要默认塞进某个部门）。
 可用部门：
 ${groupsText || "无"}
 可用项目：

@@ -70,6 +70,15 @@ export function TaskDrawer({
 
   useEffect(() => {
     if (!task) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [task, onClose]);
+
+  useEffect(() => {
+    if (!task) return;
     setTitle(task.title);
     setGroupId(task.group_id);
     setProjectId(task.project_id ?? "");
@@ -170,12 +179,10 @@ export function TaskDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30 backdrop-blur-[1px]" onClick={onClose}>
-      <div
-        className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+    <aside
+      className="animate-desk-pop-in fixed right-5 top-5 bottom-5 z-50 flex w-[calc(100vw-2.5rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border border-desk-border bg-desk-surface/95 shadow-2xl backdrop-blur-xl"
+    >
+      <div className="flex items-center justify-between border-b border-desk-border px-5 py-3.5">
           <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
             任务详情
           </span>
@@ -564,7 +571,6 @@ export function TaskDrawer({
           </button>
           </div>
         </div>
-      </div>
-    </div>
+    </aside>
   );
 }

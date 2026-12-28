@@ -173,6 +173,10 @@ export function pickCloudSettings(settings: AppSettings): Partial<AppSettings> {
     density: settings.density,
     fontFamily: settings.fontFamily || "system",
     fontSize: settings.fontSize || "md",
+    collabShowSender: settings.collabShowSender !== false,
+    collabShowSource: settings.collabShowSource !== false,
+    collabShowTime: settings.collabShowTime !== false,
+    collabRecordViewer: settings.collabRecordViewer || "drawer",
     defaultView: settings.defaultView,
     weekStartsOn: settings.weekStartsOn,
     timeZone: settings.timeZone,
@@ -248,6 +252,22 @@ export function mergeCloudSettings(
     density: cloud.density ?? local.density,
     fontFamily: cloud.fontFamily ?? local.fontFamily,
     fontSize: cloud.fontSize ?? local.fontSize,
+    collabShowSender:
+      typeof cloud.collabShowSender === "boolean"
+        ? cloud.collabShowSender
+        : local.collabShowSender,
+    collabShowSource:
+      typeof cloud.collabShowSource === "boolean"
+        ? cloud.collabShowSource
+        : local.collabShowSource,
+    collabShowTime:
+      typeof cloud.collabShowTime === "boolean"
+        ? cloud.collabShowTime
+        : local.collabShowTime,
+    collabRecordViewer:
+      cloud.collabRecordViewer === "modal" || cloud.collabRecordViewer === "drawer"
+        ? cloud.collabRecordViewer
+        : local.collabRecordViewer,
     defaultView: cloud.defaultView ?? local.defaultView,
     weekStartsOn:
       cloud.weekStartsOn === 0 || cloud.weekStartsOn === 1
@@ -355,6 +375,10 @@ export function loadSettings(): AppSettings {
     density: "normal",
     fontFamily: "system",
     fontSize: "md",
+    collabShowSender: true,
+    collabShowSource: true,
+    collabShowTime: true,
+    collabRecordViewer: "drawer",
     defaultView: "table",
     weekStartsOn: 1,
     timeZone: "Asia/Shanghai",

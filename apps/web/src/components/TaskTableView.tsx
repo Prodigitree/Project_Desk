@@ -33,6 +33,7 @@ interface TaskTableViewProps {
 type GroupBy = "project" | "group" | "owner" | "status" | "none";
 type SortBy = "order" | "priority" | "updated" | "due";
 type StatusFilter = "open" | "all" | "blocked" | "done";
+type LayoutMode = "focus_split" | "grid_2col" | "list_1col";
 
 const PRIORITY_RANK: Record<TaskPriority, number> = {
   p0: 0,
@@ -100,6 +101,7 @@ export function TaskTableView({
   const [groupBy, setGroupBy] = useState<GroupBy>("project");
   const [sortBy, setSortBy] = useState<SortBy>("order");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("focus_split");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
@@ -360,11 +362,247 @@ export function TaskTableView({
     setQuickDrafts((prev) => ({ ...prev, [sectionKey]: "" }));
   };
 
+  const focusSections = useMemo(() => {
+    const fallbackGroupId =
+      selectedGroupId !== "all"
+        ? selectedGroupId
+        : groups.find((g) => g.id === "inbox-unassigned")?.id ||
+          groups[0]?.id ||
+          "";
+    const activeTasks: Task[] = [];
+    const backlogTasks: Task[] = [];
+    for (const t of filteredTasks) {
+      const isFocus =
+        t.status !== "done" &&
+        (t.status === "in_progress" ||
+          t.status === "blocked" ||
+          t.status === "review" ||
+          t.priority === "p0" ||
+          t.priority === "p1");
+      if (isFocus) activeTasks.push(t);
+      else backlogTasks.push(t);
+    }
+    return [
+      {
+        key: "focus-active",
+        label: "正在推进 & 重点",
+        color: "#0ea5e9",
+        tasks: activeTasks,
+        defaultGroupId: fallbackGroupId,
+        defaultProjectId: null as string | null,
+        defaultOwnerAi: null as string | null,
+        defaultStatus: "in_progress" as TaskStatus,
+      },
+      {
+        key: "focus-backlog",
+        label: "待办 & 收集箱",
+        color: "#94a3b8",
+        tasks: backlogTasks,
+        defaultGroupId: fallbackGroupId,
+        defaultProjectId: null as string | null,
+        defaultOwnerAi: null as string | null,
+        defaultStatus: "todo" as TaskStatus,
+      },
+    ];
+  }, [filteredTasks, selectedGroupId, groups]);
+
   const densityStyle = DENSITY_STYLE[settings.density] ?? DENSITY_STYLE.normal;
   const rowPy = densityStyle.rowPy;
 
+  const renderSectionCard = (section: (typeof sections)[number]) => {
+    const treeRows = buildTreeRows(section.tasks);
+    return (
+      <section
+        key={section.key}
+        className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
+      >
+        <div className="flex items-center justify-between border-b border-desk-border bg-desk-surfaceMuted/60 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            {section.color && (
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: section.color }}
+              />
+            )}
+            <h3 className="text-xs font-bold text-desk-ink">{section.label}</h3>
+            <span className="text-xs tabular-nums text-desk-muted">
+              {section.tasks.length}
+            </span>
+          </div>
+        </div>
+
+        <div className="divide-y divide-desk-border/70">
+          {treeRows.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs text-desk-muted">
+              暂无任务
+            </div>
+          ) : (
+            treeRows.map(({ task, depth, hasChildren, descTotal, descDone }) => {
+              const isDone = task.status === "done";
+              const isCollapsed = Boolean(collapsedIds[task.id]);
+              const isBlocked =
+                !isDone && (task.status === "blocked" || Boolean(task.blocker.trim()));
+              const stMeta = STATUS_META[task.status];
+              const owner = resolveMemberMeta(task.owner_ai);
+              const dueShort = task.due_at ? task.due_at.slice(5, 10) : "";
+
+              return (
+                <Fragment key={task.id}>
+                  <div
+                    className={`group flex items-center justify-between gap-3 px-3.5 transition hover:bg-desk-surfaceMuted/50 ${rowPy}`}
+                    style={depth > 0 ? { paddingLeft: `${depth * 24 + 14}px` } : undefined}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      {hasChildren ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCollapsedIds((prev) => ({
+                              ...prev,
+                              [task.id]: !prev[task.id],
+                            }));
+                          }}
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-desk-muted hover:bg-desk-surfaceMuted hover:text-desk-ink"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      ) : depth > 0 ? (
+                        <span className="w-3 shrink-0 text-xs text-desk-border">└</span>
+                      ) : (
+                        <span className="w-4 shrink-0" />
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={offline}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void onUpdateTask(task.id, {
+                            status: isDone ? "todo" : "done",
+                          });
+                        }}
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition disabled:cursor-not-allowed ${
+                          isDone
+                            ? "border-emerald-500 bg-emerald-500 text-white"
+                            : "border-desk-border hover:border-emerald-500"
+                        }`}
+                        title={isDone ? "标记未完成" : "标记完成"}
+                      >
+                        {isDone && <Check className="h-2.5 w-2.5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectTask(task)}
+                        className={`min-w-0 truncate text-left transition hover:text-sky-600 dark:hover:text-sky-400 ${densityStyle.titleCls} ${
+                          isDone
+                            ? "text-desk-muted line-through opacity-60"
+                            : depth === 0 && descTotal > 0
+                              ? "font-semibold text-desk-ink"
+                              : "font-medium text-desk-ink"
+                        }`}
+                      >
+                        {task.title}
+                      </button>
+
+                      {descTotal > 0 && (
+                        <span className="shrink-0 rounded-full bg-desk-surfaceMuted px-1.5 py-0.5 text-[10px] tabular-nums text-desk-muted ring-1 ring-desk-border">
+                          {descDone}/{descTotal}
+                        </span>
+                      )}
+
+                      {isBlocked && (
+                        <span className="shrink-0 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/60">
+                          阻塞
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectTask(task)}
+                      className="flex shrink-0 items-center gap-2.5 text-xs"
+                    >
+                      <span
+                        className={`w-6 text-right uppercase tabular-nums ${PRIORITY_TEXT_CLS[task.priority]}`}
+                      >
+                        {task.priority}
+                      </span>
+
+                      <span className="hidden w-14 items-center gap-1.5 text-desk-muted sm:inline-flex">
+                        <span className={`h-1.5 w-1.5 rounded-full ${stMeta.dot}`} />
+                        {stMeta.label}
+                      </span>
+
+                      <span className="hidden w-20 items-center justify-end gap-1.5 text-desk-muted xl:inline-flex">
+                        {task.owner_ai ? (
+                          <>
+                            <EntityAvatar
+                              hint={{
+                                id: task.owner_ai,
+                                label: owner.label,
+                                avatar: owner.avatar,
+                                modelId: owner.modelId,
+                              }}
+                              settings={settings}
+                              size="xs"
+                            />
+                            <span className="truncate">{owner.label}</span>
+                          </>
+                        ) : (
+                          <span className="text-desk-muted/50">—</span>
+                        )}
+                      </span>
+
+                      {dueShort && (
+                        <span className="w-10 text-right tabular-nums text-desk-muted">
+                          {dueShort}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </Fragment>
+              );
+            })
+          )}
+
+          <div className="px-3.5 py-2">
+            <input
+              type="text"
+              disabled={offline}
+              value={quickDrafts[section.key] ?? ""}
+              onChange={(e) =>
+                setQuickDrafts((prev) => ({
+                  ...prev,
+                  [section.key]: e.target.value,
+                }))
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void handleQuickAdd(section.key, {
+                    group_id: section.defaultGroupId,
+                    project_id: section.defaultProjectId,
+                    owner_ai: section.defaultOwnerAi,
+                    status: section.defaultStatus,
+                  });
+                }
+              }}
+              placeholder="+ 添加任务，回车创建…"
+              className="w-full bg-transparent pl-8 text-xs text-desk-ink placeholder:text-desk-muted/70 outline-none disabled:cursor-not-allowed"
+            />
+          </div>
+        </div>
+      </section>
+    );
+  };
+
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="mx-auto max-w-7xl space-y-4">
       {/* Single-Row Clean Toolbar (Group Filter First!) */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -411,6 +649,29 @@ export function TaskTableView({
               placeholder="搜索任务…"
               className="w-40 rounded-xl border border-desk-border bg-desk-surface py-1.5 pl-8 pr-3 text-xs text-desk-ink outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 sm:w-48"
             />
+          </div>
+
+          <div className="inline-flex items-center rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
+            {(
+              [
+                { id: "focus_split", label: "双栏焦距" },
+                { id: "grid_2col", label: "双列分组" },
+                { id: "list_1col", label: "单列清单" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLayoutMode(opt.id)}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  layoutMode === opt.id
+                    ? "bg-desk-surface text-desk-ink shadow-sm"
+                    : "text-desk-muted hover:text-desk-ink"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           <div className="inline-flex items-center rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
@@ -532,196 +793,22 @@ export function TaskTableView({
         </div>
       </div>
 
-      {/* Grouped Minimalist Task Lists */}
-      {sections.length === 0 ? (
+      {/* Grouped / 2-Column Task Lists */}
+      {filteredTasks.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-desk-border py-14 text-center text-xs text-desk-muted">
           没有符合条件的任务
         </div>
+      ) : layoutMode === "focus_split" ? (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          {focusSections.map((section) => renderSectionCard(section))}
+        </div>
+      ) : layoutMode === "grid_2col" ? (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          {sections.map((section) => renderSectionCard(section))}
+        </div>
       ) : (
         <div className={densityStyle.sectionGap}>
-          {sections.map((section) => {
-            const treeRows = buildTreeRows(section.tasks);
-            return (
-              <section
-                key={section.key}
-                className="overflow-hidden rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
-              >
-                <div className="flex items-center justify-between border-b border-desk-border bg-desk-surfaceMuted/60 px-4 py-2.5">
-                  <div className="flex items-center gap-2">
-                    {section.color && (
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: section.color }}
-                      />
-                    )}
-                    <h3 className="text-xs font-bold text-desk-ink">{section.label}</h3>
-                    <span className="text-xs tabular-nums text-desk-muted">
-                      {section.tasks.length}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="divide-y divide-desk-border/70">
-                  {treeRows.map(({ task, depth, hasChildren, descTotal, descDone }) => {
-                    const isDone = task.status === "done";
-                    const isCollapsed = Boolean(collapsedIds[task.id]);
-                    const isBlocked =
-                      !isDone && (task.status === "blocked" || Boolean(task.blocker.trim()));
-                    const stMeta = STATUS_META[task.status];
-                    const owner = resolveMemberMeta(task.owner_ai);
-                    const dueShort = task.due_at ? task.due_at.slice(5, 10) : "";
-
-                    return (
-                      <Fragment key={task.id}>
-                        <div
-                          className={`group flex items-center justify-between gap-3 px-3.5 transition hover:bg-desk-surfaceMuted/50 ${rowPy}`}
-                          style={depth > 0 ? { paddingLeft: `${depth * 24 + 14}px` } : undefined}
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
-                            {hasChildren ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setCollapsedIds((prev) => ({
-                                    ...prev,
-                                    [task.id]: !prev[task.id],
-                                  }));
-                                }}
-                                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-desk-muted hover:bg-desk-surfaceMuted hover:text-desk-ink"
-                              >
-                                {isCollapsed ? (
-                                  <ChevronRight className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            ) : depth > 0 ? (
-                              <span className="w-3 shrink-0 text-xs text-desk-border">└</span>
-                            ) : (
-                              <span className="w-4 shrink-0" />
-                            )}
-
-                            <button
-                              type="button"
-                              disabled={offline}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void onUpdateTask(task.id, {
-                                  status: isDone ? "todo" : "done",
-                                });
-                              }}
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition disabled:cursor-not-allowed ${
-                                isDone
-                                  ? "border-emerald-500 bg-emerald-500 text-white"
-                                  : "border-desk-border hover:border-emerald-500"
-                              }`}
-                              title={isDone ? "标记未完成" : "标记完成"}
-                            >
-                              {isDone && <Check className="h-2.5 w-2.5" />}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => onSelectTask(task)}
-                              className={`min-w-0 truncate text-left transition hover:text-sky-600 dark:hover:text-sky-400 ${densityStyle.titleCls} ${
-                                isDone
-                                  ? "text-desk-muted line-through opacity-60"
-                                  : depth === 0 && descTotal > 0
-                                    ? "font-semibold text-desk-ink"
-                                    : "font-medium text-desk-ink"
-                              }`}
-                            >
-                              {task.title}
-                            </button>
-
-                            {descTotal > 0 && (
-                              <span className="shrink-0 rounded-full bg-desk-surfaceMuted px-1.5 py-0.5 text-[10px] tabular-nums text-desk-muted ring-1 ring-desk-border">
-                                {descDone}/{descTotal}
-                              </span>
-                            )}
-
-                            {isBlocked && (
-                              <span className="shrink-0 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/60">
-                                阻塞
-                              </span>
-                            )}
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => onSelectTask(task)}
-                            className="flex shrink-0 items-center gap-3 text-xs"
-                          >
-                            <span
-                              className={`w-6 text-right uppercase tabular-nums ${PRIORITY_TEXT_CLS[task.priority]}`}
-                            >
-                              {task.priority}
-                            </span>
-
-                            <span className="hidden w-16 items-center gap-1.5 text-desk-muted sm:inline-flex">
-                              <span className={`h-1.5 w-1.5 rounded-full ${stMeta.dot}`} />
-                              {stMeta.label}
-                            </span>
-
-                            <span className="hidden w-24 items-center justify-end gap-1.5 text-desk-muted md:inline-flex">
-                              {task.owner_ai ? (
-                                <>
-                                  <EntityAvatar
-                                    hint={{
-                                      id: task.owner_ai,
-                                      label: owner.label,
-                                      avatar: owner.avatar,
-                                      modelId: owner.modelId,
-                                    }}
-                                    settings={settings}
-                                    size="xs"
-                                  />
-                                  <span className="truncate">{owner.label}</span>
-                                </>
-                              ) : (
-                                <span className="text-desk-muted/50">—</span>
-                              )}
-                            </span>
-
-                            <span className="w-11 text-right tabular-nums text-desk-muted">
-                              {dueShort}
-                            </span>
-                          </button>
-                        </div>
-                      </Fragment>
-                    );
-                  })}
-
-                  <div className="px-3.5 py-2">
-                    <input
-                      type="text"
-                      disabled={offline}
-                      value={quickDrafts[section.key] ?? ""}
-                      onChange={(e) =>
-                        setQuickDrafts((prev) => ({
-                          ...prev,
-                          [section.key]: e.target.value,
-                        }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          void handleQuickAdd(section.key, {
-                            group_id: section.defaultGroupId,
-                            project_id: section.defaultProjectId,
-                            owner_ai: section.defaultOwnerAi,
-                            status: section.defaultStatus,
-                          });
-                        }
-                      }}
-                      placeholder="+ 添加任务，回车创建…"
-                      className="w-full bg-transparent pl-8 text-xs text-desk-ink placeholder:text-desk-muted/70 outline-none disabled:cursor-not-allowed"
-                    />
-                  </div>
-                </div>
-              </section>
-            );
-          })}
+          {sections.map((section) => renderSectionCard(section))}
         </div>
       )}
     </div>

@@ -23,6 +23,7 @@ import type { EventType, OverrideDayType } from "@project-desk/shared";
 interface CalendarViewProps {
   settings: AppSettings;
   offline: boolean;
+  initialDays?: DayInfo[];
   onFetchRange: (
     start: string,
     end: string
@@ -92,9 +93,44 @@ function formatCleanDayLabel(d: DayInfo): string {
   return raw;
 }
 
+const CALENDAR_CACHE_KEY = "project_desk_calendar_cache_v1";
+
+function loadCalendarCache(): { days: DayInfo[]; events: ScheduleEvent[] } | null {
+  try {
+    const raw = localStorage.getItem(CALENDAR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { days?: DayInfo[]; events?: ScheduleEvent[] };
+    if (!Array.isArray(parsed.days) && !Array.isArray(parsed.events)) return null;
+    return {
+      days: Array.isArray(parsed.days) ? parsed.days : [],
+      events: Array.isArray(parsed.events) ? parsed.events : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCalendarCache(
+  dayMap: Map<string, DayInfo>,
+  eventMap: Map<string, ScheduleEvent>
+) {
+  try {
+    localStorage.setItem(
+      CALENDAR_CACHE_KEY,
+      JSON.stringify({
+        days: Array.from(dayMap.values()),
+        events: Array.from(eventMap.values()),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function CalendarView({
   settings,
   offline,
+  initialDays,
   onFetchRange,
   onSetOverride,
   onClearOverride,
@@ -115,8 +151,25 @@ export function CalendarView({
     addDays(startOfWeekYmd(todayStr, settings.weekStartsOn), 76)
   );
 
-  const [dayMap, setDayMap] = useState<Map<string, DayInfo>>(() => new Map());
-  const [eventMap, setEventMap] = useState<Map<string, ScheduleEvent>>(() => new Map());
+  const [dayMap, setDayMap] = useState<Map<string, DayInfo>>(() => {
+    const map = new Map<string, DayInfo>();
+    const cached = loadCalendarCache();
+    if (cached) {
+      for (const d of cached.days) map.set(d.date, d);
+    }
+    if (initialDays) {
+      for (const d of initialDays) map.set(d.date, d);
+    }
+    return map;
+  });
+  const [eventMap, setEventMap] = useState<Map<string, ScheduleEvent>>(() => {
+    const map = new Map<string, ScheduleEvent>();
+    const cached = loadCalendarCache();
+    if (cached) {
+      for (const ev of cached.events) map.set(ev.id, ev);
+    }
+    return map;
+  });
   const fetchedRangesRef = useRef<Set<string>>(new Set());
   const loadingMoreRef = useRef(false);
 
@@ -159,14 +212,20 @@ export function CalendarView({
       try {
         const res = await onFetchRange(start, end);
         fetchedRangesRef.current.add(key);
+        let nextDayMap: Map<string, DayInfo> | null = null;
+        let nextEventMap: Map<string, ScheduleEvent> | null = null;
         setDayMap((prev) => {
           const next = new Map(prev);
           for (const d of res.days) next.set(d.date, d);
+          nextDayMap = next;
+          if (nextEventMap) saveCalendarCache(nextDayMap, nextEventMap);
           return next;
         });
         setEventMap((prev) => {
           const next = new Map(prev);
           for (const ev of res.events) next.set(ev.id, ev);
+          nextEventMap = next;
+          if (nextDayMap) saveCalendarCache(nextDayMap, nextEventMap);
           return next;
         });
       } catch {

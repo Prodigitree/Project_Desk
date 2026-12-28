@@ -202,6 +202,10 @@ export interface AppSettings {
   density: "ultra_compact" | "compact" | "normal" | "comfortable" | "spacious";
   fontFamily?: "system" | "sans" | "serif" | "mono";
   fontSize?: "xs" | "sm" | "md" | "lg";
+  collabShowSender?: boolean;
+  collabShowSource?: boolean;
+  collabShowTime?: boolean;
+  collabRecordViewer?: "drawer" | "modal";
   defaultView: ViewKey;
   // 日历与时区
   weekStartsOn: 1 | 0; // 1 = 周一（默认）, 0 = 周日

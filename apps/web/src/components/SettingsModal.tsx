@@ -42,7 +42,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.7";
+const CURRENT_VERSION = "0.25.8";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -1146,6 +1146,62 @@ export function SettingsModal({
                     { value: "logs", label: "日志" },
                   ]}
                 />
+              </div>
+            </div>
+
+            <div className={`${CARD_CLS} space-y-4`}>
+              <div className="text-xs font-bold text-desk-ink">协作讨论显示</div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    { key: "collabShowSender", label: "显示发送者名称" },
+                    { key: "collabShowSource", label: "显示来源标签" },
+                    { key: "collabShowTime", label: "显示发送时间" },
+                  ] as const
+                ).map((opt) => {
+                  const checked = draft[opt.key] !== false;
+                  return (
+                    <div
+                      key={opt.key}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-desk-border bg-desk-surfaceMuted/40 px-3 py-2 text-xs"
+                    >
+                      <span className="font-medium text-desk-ink">{opt.label}</span>
+                      <ToggleSwitch
+                        checked={checked}
+                        onChange={(v) => setDraft((p) => ({ ...p, [opt.key]: v }))}
+                        label={opt.label}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              <div>
+                <label className="mb-2 block text-xs font-semibold text-desk-ink">
+                  聊天记录打开方式
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: "drawer", label: "右侧栏展开" },
+                      { key: "modal", label: "居中弹窗查看" },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.key}
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({ ...p, collabRecordViewer: mode.key }))
+                      }
+                      className={`rounded-xl border px-3 py-2.5 text-xs font-medium transition ${
+                        (draft.collabRecordViewer || "drawer") === mode.key
+                          ? "border-sky-500 bg-sky-50 text-sky-700 ring-1 ring-sky-500/30 dark:bg-sky-950/60 dark:text-sky-300"
+                          : "border-desk-border bg-desk-surfaceMuted/50 text-desk-muted hover:text-desk-ink"
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

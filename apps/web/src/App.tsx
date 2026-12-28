@@ -432,7 +432,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.7</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.8</span>
             </div>
           </div>
           <button
@@ -792,6 +792,7 @@ export function App() {
           <CalendarView
             settings={settings}
             offline={offline}
+            initialDays={snapshot.calendar.days}
             onFetchRange={(start, end) => api.getCalendarDays(start, end)}
             onSetOverride={async (date: string, dayType: OverrideDayType, note: string) => {
               await api.setDayOverride(date, dayType, note);
