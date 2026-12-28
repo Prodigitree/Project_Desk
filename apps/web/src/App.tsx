@@ -319,7 +319,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-slate-400">v0.14.0</span>
+              <span className="text-[11px] font-medium text-slate-400">v0.14.3</span>
             </div>
           </div>
           <button

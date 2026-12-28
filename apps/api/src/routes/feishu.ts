@@ -81,7 +81,7 @@ async function loadFeishuConfig(env: Env): Promise<FeishuRuntimeConfig> {
     appSecret: pickStr("feishuAppSecret", env.FEISHU_APP_SECRET),
     verificationToken: pickStr("feishuVerificationToken", env.FEISHU_VERIFICATION_TOKEN),
     encryptKey: pickStr("feishuEncryptKey", env.FEISHU_ENCRYPT_KEY),
-    defaultGroup: pickStr("feishuDefaultGroup", env.FEISHU_DEFAULT_GROUP) || "Wanyou",
+    defaultGroup: pickStr("feishuDefaultGroup", env.FEISHU_DEFAULT_GROUP),
   };
 }
 
@@ -148,6 +148,28 @@ async function fetchFeishuMergedMessages(
     }
   }
   return lines.join("\n") || null;
+}
+
+async function replyFeishuMessage(
+  token: string,
+  messageId: string,
+  text: string
+): Promise<boolean> {
+  const res = await fetch(
+    `https://open.feishu.cn/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reply`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        msg_type: "text",
+        content: JSON.stringify({ text }),
+      }),
+    }
+  );
+  return res.ok;
 }
 
 feishuAdminRouter.post("/test", async (c) => {
@@ -236,6 +258,7 @@ feishuRouter.post("/", async (c) => {
 
   let transcript = rawContent;
   let title = "飞书消息";
+  let tenantToken: string | null = null;
 
   if (messageType === "text") {
     try {
@@ -251,6 +274,7 @@ feishuRouter.post("/", async (c) => {
     if (cfg.appId && cfg.appSecret && messageId) {
       const tokenRes = await getFeishuTenantToken(cfg.appId, cfg.appSecret);
       if (tokenRes.token) {
+        tenantToken = tokenRes.token;
         const fetched = await fetchFeishuMergedMessages(tokenRes.token, messageId);
         if (fetched) transcript = fetched;
       }
@@ -314,6 +338,25 @@ feishuRouter.post("/", async (c) => {
       .run();
   } catch {
     // Non-fatal: keep webhook 200 response
+  }
+
+  // Best-effort minimal receipt back to Feishu chat (non-fatal)
+  if (cfg.appId && cfg.appSecret && messageId) {
+    try {
+      if (!tenantToken) {
+        const tokenRes = await getFeishuTenantToken(cfg.appId, cfg.appSecret);
+        tenantToken = tokenRes.token;
+      }
+      if (tenantToken) {
+        await replyFeishuMessage(
+          tenantToken,
+          messageId,
+          "✅ 已记录，详情请在 Project Desk 查看"
+        );
+      }
+    } catch {
+      // Non-fatal: keep webhook 200 response
+    }
   }
 
   return c.json({ ok: true, task });
