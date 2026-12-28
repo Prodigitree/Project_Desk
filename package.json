@@ -1,6 +1,6 @@
 {
   "name": "project-desk",
-  "version": "0.25.9",
+  "version": "0.25.10",
   "private": true,
   "description": "Daily: Project Desk — Human + Multi-AI Collaborative Task & Project Sync Hub",
   "workspaces": [

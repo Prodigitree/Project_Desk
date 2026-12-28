@@ -1728,8 +1728,12 @@ export function CollabView({
                 >
                   <div className="min-w-0">
                     <span className="font-medium text-desk-ink">{m.label}</span>
-                    <span className="ml-1.5 text-desk-muted">@{m.id}</span>
-                    <span className="ml-1.5 text-[10px] text-desk-muted">{m.role}</span>
+                    {m.aliases.length > 0 && (
+                      <span className="ml-1.5 text-desk-muted">{m.aliases.join(", ")}</span>
+                    )}
+                    {m.role && (
+                      <span className="ml-1.5 text-[11px] text-desk-muted">· {m.role}</span>
+                    )}
                   </div>
                   <span
                     className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] ${

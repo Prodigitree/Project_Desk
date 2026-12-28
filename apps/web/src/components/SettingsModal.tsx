@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   BookOpen,
@@ -42,7 +42,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.9";
+const CURRENT_VERSION = "0.25.10";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -60,7 +60,7 @@ interface SettingsModalProps {
   embedded?: boolean;
   settings: AppSettings;
   onClose: () => void;
-  onSave: (next: AppSettings) => void;
+  onSave: (next: AppSettings, options?: { silent?: boolean }) => void;
 }
 
 const INPUT_CLS =
@@ -357,6 +357,8 @@ export function SettingsModal({
   const [pingResult, setPingResult] = useState<CollabPingResponse | null>(null);
   const [healthExpanded, setHealthExpanded] = useState(true);
   const [uploadingAvatarKey, setUploadingAvatarKey] = useState<string | null>(null);
+  const [autoSyncState, setAutoSyncState] = useState<"idle" | "saving" | "saved">("idle");
+  const lastSavedJsonRef = useRef<string>(JSON.stringify(settings));
 
   // Holiday network sync state
   const [syncingHolidays, setSyncingHolidays] = useState(false);
@@ -909,7 +911,7 @@ export function SettingsModal({
     URL.revokeObjectURL(url);
   };
 
-  const handleSave = () => {
+  const buildNormalizedSettings = (): AppSettings => {
     const nextMembers = draft.aiMembers.map((m) => {
       const nextAliases =
         m.id in aliasDrafts ? parseAliases(aliasDrafts[m.id]) : m.aliases;
@@ -925,13 +927,36 @@ export function SettingsModal({
       return { ...m, aliases: nextAliases };
     });
 
-    const next: AppSettings = {
+    return {
       ...draft,
       aiMembers: nextMembers,
       actorProfiles: syncActorProfilesFromMembers(nextMembers),
       aiActors: nextMembers.map((m) => m.id),
     };
+  };
+
+  useEffect(() => {
+    if (!embedded || !open) return;
+    // Never auto-sync while connection credentials are actively being edited
+    if (draft.apiUrl !== settings.apiUrl || draft.apiToken !== settings.apiToken) return;
+    const next = buildNormalizedSettings();
+    const serialized = JSON.stringify(next);
+    if (serialized === lastSavedJsonRef.current) return;
+    setAutoSyncState("saving");
+    const timer = window.setTimeout(() => {
+      lastSavedJsonRef.current = serialized;
+      onSave(next, { silent: true });
+      setAutoSyncState("saved");
+    }, 800);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, aliasDrafts, embedded, open]);
+
+  const handleSave = () => {
+    const next = buildNormalizedSettings();
+    lastSavedJsonRef.current = JSON.stringify(next);
     onSave(next);
+    setAutoSyncState("saved");
     if (!embedded) onClose();
   };
 
@@ -1803,9 +1828,11 @@ export function SettingsModal({
                               >
                                 {m.label}
                               </span>
-                              <span className="font-mono text-xs text-desk-muted">
-                                @{m.id}
-                              </span>
+                              {m.aliases.length > 0 && (
+                                <span className="text-xs text-desk-muted">
+                                  {m.aliases.join(", ")}
+                                </span>
+                              )}
                               {m.role && (
                                 <span className="text-xs text-desk-muted">· {m.role}</span>
                               )}
@@ -1914,7 +1941,7 @@ export function SettingsModal({
 
                           {isOpen && (
                             <div className="space-y-3 border-t border-desk-border bg-desk-surfaceMuted/40 p-4">
-                              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                              <div className="grid gap-2.5 sm:grid-cols-3">
                                 <label className="space-y-1">
                                   <span className="block text-[11px] font-medium text-desk-muted">
                                     显示名称
@@ -1926,23 +1953,6 @@ export function SettingsModal({
                                       updateMember(m.id, { label: e.target.value })
                                     }
                                     className={`${COMPACT_INPUT_CLS} w-full`}
-                                  />
-                                </label>
-                                <label className="space-y-1">
-                                  <span className="block text-[11px] font-medium text-desk-muted">
-                                    @ID
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={idDrafts[m.id] ?? m.id}
-                                    onChange={(e) =>
-                                      setIdDrafts((prev) => ({
-                                        ...prev,
-                                        [m.id]: e.target.value,
-                                      }))
-                                    }
-                                    onBlur={(e) => commitMemberId(m.id, e.target.value)}
-                                    className={`${COMPACT_INPUT_CLS} w-full font-mono`}
                                   />
                                 </label>
                                 <label className="space-y-1">
@@ -2427,9 +2437,16 @@ export function SettingsModal({
                                           >
                                             {displayName}
                                           </span>
-                                          <span className="font-mono text-xs text-desk-muted">
-                                            @{m.id}
-                                          </span>
+                                          {m.aliases.length > 0 && (
+                                            <span className="text-xs text-desk-muted">
+                                              {m.aliases.join(", ")}
+                                            </span>
+                                          )}
+                                          {m.role && (
+                                            <span className="text-xs text-desk-muted">
+                                              · {m.role}
+                                            </span>
+                                          )}
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-1.5">
@@ -3146,7 +3163,12 @@ export function SettingsModal({
   );
 
   const footer = (
-    <div className="desk-glass flex shrink-0 items-center justify-end gap-2 border-t border-desk-border px-5 py-3">
+    <div className="desk-glass flex shrink-0 items-center justify-end gap-3 border-t border-desk-border px-5 py-3">
+      {embedded && autoSyncState !== "idle" && (
+        <span className="text-[11px] text-desk-muted">
+          {autoSyncState === "saving" ? "正在自动同步云端…" : "已自动同步云端"}
+        </span>
+      )}
       {!embedded && (
         <button
           type="button"
