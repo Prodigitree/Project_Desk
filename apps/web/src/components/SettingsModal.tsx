@@ -42,7 +42,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.5";
+const CURRENT_VERSION = "0.25.6";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -3016,9 +3016,14 @@ export function SettingsModal({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
                   <img
-                    src="/icon.svg"
+                    src="/icon-light.svg"
                     alt="Project Desk"
-                    className="h-10 w-10 rounded-xl shadow-sm"
+                    className="h-10 w-10 rounded-xl shadow-sm dark:hidden"
+                  />
+                  <img
+                    src="/icon-dark.svg"
+                    alt="Project Desk"
+                    className="hidden h-10 w-10 rounded-xl shadow-sm dark:block"
                   />
                   <div>
                     <div className="text-sm font-bold text-desk-ink">

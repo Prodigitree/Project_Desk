@@ -1,32 +1,62 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <style>
+    .bg-rect { fill: url(#bg-light); stroke: #dbe4f0; }
+    .bar1 { fill: url(#bar1-light); }
+    .bar2 { fill: url(#bar2-light); }
+    .bar3 { fill: url(#bar3-light); }
+    .spark { fill: #1e293b; }
+    @media (prefers-color-scheme: dark) {
+      .bg-rect { fill: url(#bg-dark); stroke: #334155; }
+      .bar1 { fill: url(#bar1-dark); }
+      .bar2 { fill: url(#bar2-dark); }
+      .bar3 { fill: url(#bar3-dark); }
+      .spark { fill: #f8fafc; }
+    }
+  </style>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a"/>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#eef4fb"/>
+    </linearGradient>
+    <linearGradient id="bar1-light" x1="35" y1="26" x2="35" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="bar2-light" x1="64" y1="26" x2="64" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="bar3-light" x1="93" y1="26" x2="93" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#162033"/>
       <stop offset="100%" stop-color="#0b1120"/>
     </linearGradient>
-    <linearGradient id="bar1" x1="22" y1="25" x2="22" y2="103" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bar1-dark" x1="35" y1="26" x2="35" y2="102" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#56c7fa"/>
       <stop offset="100%" stop-color="#2ea8e6"/>
     </linearGradient>
-    <linearGradient id="bar2" x1="52" y1="25" x2="52" y2="86" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bar2-dark" x1="64" y1="26" x2="64" y2="84" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#9098ff"/>
-      <stop offset="100%" stop-color="#6f7cf5"/>
+      <stop offset="100%" stop-color="#6366f1"/>
     </linearGradient>
-    <linearGradient id="bar3" x1="82" y1="25" x2="82" y2="71" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bar3-dark" x1="93" y1="26" x2="93" y2="66" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#45e0a8"/>
-      <stop offset="100%" stop-color="#29bd89"/>
+      <stop offset="100%" stop-color="#10b981"/>
     </linearGradient>
     <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.4"/>
       <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
-  <rect x="21" y="25" width="25" height="78" rx="6" fill="url(#bar1)"/>
-  <rect x="21" y="25" width="25" height="78" rx="6" stroke="url(#rim)" stroke-width="1"/>
-  <rect x="51.5" y="25" width="25" height="61" rx="6" fill="url(#bar2)"/>
-  <rect x="51.5" y="25" width="25" height="61" rx="6" stroke="url(#rim)" stroke-width="1"/>
-  <rect x="82" y="25" width="25" height="46" rx="6" fill="url(#bar3)"/>
-  <rect x="82" y="25" width="25" height="46" rx="6" stroke="url(#rim)" stroke-width="1"/>
-  <path d="M94.5 79 C95.6 87.2 98.3 89.9 106.5 91 C98.3 92.1 95.6 94.8 94.5 103 C93.4 94.8 90.7 92.1 82.5 91 C90.7 89.9 93.4 87.2 94.5 79 Z" fill="#f8fafc"/>
+  <rect class="bg-rect" x="0.75" y="0.75" width="126.5" height="126.5" rx="27.25" stroke-width="1.5"/>
+  <rect class="bar1" x="24" y="26" width="22" height="76" rx="8"/>
+  <rect x="24.5" y="26.5" width="21" height="75" rx="7.5" stroke="url(#rim)" stroke-width="1"/>
+  <rect class="bar2" x="53" y="26" width="22" height="58" rx="8"/>
+  <rect x="53.5" y="26.5" width="21" height="57" rx="7.5" stroke="url(#rim)" stroke-width="1"/>
+  <rect class="bar3" x="82" y="26" width="22" height="40" rx="8"/>
+  <rect x="82.5" y="26.5" width="21" height="39" rx="7.5" stroke="url(#rim)" stroke-width="1"/>
+  <path class="spark" d="M93 74 C94.2 82.8 97.2 85.8 106 87 C97.2 88.2 94.2 91.2 93 100 C91.8 91.2 88.8 88.2 80 87 C88.8 85.8 91.8 82.8 93 74 Z"/>
 </svg>

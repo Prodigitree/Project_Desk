@@ -1,6 +1,6 @@
 {
   "name": "@project-desk/wechat-clawbot",
-  "version": "0.25.5",
+  "version": "0.25.6",
   "type": "module",
   "bin": {
     "project-desk-wechat-clawbot": "./dist/index.js"

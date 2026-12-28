@@ -418,12 +418,21 @@ export function App() {
         {/* Brand */}
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2.5">
-            <img src="/icon.svg" alt="Project Desk" className="h-8 w-8 rounded-xl shadow-sm" />
+            <img
+              src="/icon-light.svg"
+              alt="Project Desk"
+              className="h-8 w-8 rounded-xl shadow-sm dark:hidden"
+            />
+            <img
+              src="/icon-dark.svg"
+              alt="Project Desk"
+              className="hidden h-8 w-8 rounded-xl shadow-sm dark:block"
+            />
             <div>
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.5</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.6</span>
             </div>
           </div>
           <button

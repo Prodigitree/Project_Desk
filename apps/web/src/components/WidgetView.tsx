@@ -87,7 +87,7 @@ export function WidgetView({
         className="flex items-center justify-between border-b border-desk-border bg-slate-900/95 px-3.5 py-2.5 text-white backdrop-blur-md"
       >
         <div className="flex items-center gap-2" data-tauri-drag-region>
-          <img src="/icon.svg" alt="" className="h-5 w-5 rounded" />
+          <img src="/icon-dark.svg" alt="" className="h-5 w-5 rounded" />
           <span className="text-xs font-bold tracking-wide">Project Desk</span>
           {todayInfo && (
             <span
