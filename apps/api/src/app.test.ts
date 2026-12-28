@@ -387,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.20.0");
+    assert.equal(dump.version, "0.20.1");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -695,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.20.0");
+    assert.equal(exported.version, "0.20.1");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1181,7 +1181,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.20.0");
+    assert.equal(((await healthRes.json()) as any).version, "0.20.1");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1224,7 +1224,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.20.0");
+    assert.equal(initData.result.serverInfo.version, "0.20.1");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -1735,5 +1735,90 @@ describe("Project Desk API integration", () => {
     assert.equal(evictRes.ok, true);
     assert.equal(evictRes.evicted, 1);
     assert.deepEqual(deletedKeys, [uploaded.id]);
+  });
+
+  it("streams OpenAI-compatible SSE deltas and persists reply via POST /api/v1/collab/stream", async () => {
+    const db = createTestD1(migrationPaths);
+    const app = createApp();
+    const env: Env = { DB: db, DEV_ALLOW_NO_AUTH: "true" };
+
+    await app.request(
+      "/api/v1/settings",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          settings: {
+            collabLlmEndpoint: "https://router.example/api/v1",
+            collabLlmApiKey: "sk-stream-test",
+            aiMembers: [
+              {
+                id: "fast-ai",
+                label: "快响模型",
+                role: "助手",
+                aliases: [],
+                enabled: true,
+                runtime: "cloud",
+                transport: "openai_api",
+                autoReply: true,
+                modelId: "demo/stream-model",
+              },
+            ],
+          },
+        }),
+      },
+      env
+    );
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const encoder = new TextEncoder();
+      const sse = [
+        'data: {"choices":[{"delta":{"reasoning_content":"先分析"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"你好，"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"世界！"}}]}\n\n',
+        "data: [DONE]\n\n",
+      ].join("");
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(sse));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await app.request(
+        "/api/v1/collab/stream",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sender: "human",
+            content: "@fast-ai 打个招呼",
+            stage: "proposal",
+          }),
+        },
+        env
+      );
+      assert.equal(res.status, 200);
+      const bodyText = await res.text();
+      assert.match(bodyText, /event: progress/);
+      assert.match(bodyText, /event: delta/);
+      assert.match(bodyText, /event: complete/);
+      assert.match(bodyText, /你好，世界！/);
+
+      const listRes = await app.request("/api/v1/collab", {}, env);
+      const listData = (await listRes.json()) as any;
+      assert.equal(listData.messages.length, 2);
+      assert.equal(listData.messages[0].dispatch_status, "review");
+      assert.equal(listData.messages[1].content, "你好，世界！");
+      assert.equal(listData.messages[1].reply_to_id, listData.messages[0].id);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

@@ -502,11 +502,30 @@ export const CollabMergedChatSchema = z.object({
 });
 export type CollabMergedChat = z.infer<typeof CollabMergedChatSchema>;
 
+export const CollabProgressEventSchema = z.object({
+  ts: z.string(),
+  kind: z.enum(["status", "tool", "text", "error"]),
+  text: z.string(),
+});
+export type CollabProgressEvent = z.infer<typeof CollabProgressEventSchema>;
+
+export const CollabLiveStateSchema = z.object({
+  actor: z.string().optional(),
+  started_at: z.string().optional(),
+  updated_at: z.string().optional(),
+  finished_at: z.string().optional(),
+  phase: z.string().optional(),
+  events: z.array(CollabProgressEventSchema).default([]),
+  partial_text: z.string().optional(),
+});
+export type CollabLiveState = z.infer<typeof CollabLiveStateSchema>;
+
 export const CollabMetadataSchema = z.object({
   attachments: z.array(CollabAttachmentSchema).optional(),
   merged_chat: CollabMergedChatSchema.optional(),
   triage: z.array(CollabTriageActionSchema).optional(),
   dispatch: z.record(CollabDispatchDetailSchema).optional(),
+  live: CollabLiveStateSchema.optional(),
 });
 export type CollabMetadata = z.infer<typeof CollabMetadataSchema>;
 

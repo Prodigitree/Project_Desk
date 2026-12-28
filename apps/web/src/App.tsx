@@ -609,6 +609,7 @@ export function App() {
               const res = await api.postCollabMessage(input);
               return res.message;
             }}
+            onStreamMessage={api.streamCollabMessage}
             onRunReview={async (input) => {
               return api.runCollabReview(input);
             }}

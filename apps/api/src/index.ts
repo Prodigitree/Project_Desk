@@ -24,7 +24,7 @@ export function createApp() {
   app.use("*", cors());
 
   app.get("/health", (c) =>
-    c.json({ ok: true, service: "project-desk-api", version: "0.20.0" })
+    c.json({ ok: true, service: "project-desk-api", version: "0.20.1" })
   );
 
   // Public release update proxy (no API token required)

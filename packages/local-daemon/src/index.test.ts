@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   matchLocalAgent,
+  parseStreamJsonLine,
   processPendingMessage,
   resolveExecutionCwd,
   type LocalAgentConfig,
@@ -68,7 +69,12 @@ describe("local-daemon helpers", () => {
         fallbackDir: process.cwd(),
         deviceName: "test-pc (CLI)",
         patchMessage: async (_id, body) => {
-          patches.push({ status: body.dispatch_status, error: body.dispatch_error });
+          if (body.dispatch_status) {
+            patches.push({
+              status: body.dispatch_status,
+              error: body.dispatch_error ?? null,
+            });
+          }
         },
         postReply: async (body) => {
           replies.push({ content: body.content, reply_to_id: body.reply_to_id });
@@ -106,7 +112,12 @@ describe("local-daemon helpers", () => {
         fallbackDir: process.cwd(),
         deviceName: "test-pc (CLI)",
         patchMessage: async (_id, body) => {
-          patches.push({ status: body.dispatch_status, error: body.dispatch_error });
+          if (body.dispatch_status) {
+            patches.push({
+              status: body.dispatch_status,
+              error: body.dispatch_error ?? null,
+            });
+          }
         },
         postReply: async () => {
           throw new Error("should not post reply on failure");
@@ -122,5 +133,19 @@ describe("local-daemon helpers", () => {
       { status: "in_progress", error: null },
       { status: "failed", error: "CLI timeout" },
     ]);
+  });
+
+  it("parses stream-json tool, delta, and plain-text lines", () => {
+    const tool = parseStreamJsonLine('{"type":"tool_use","tool_name":"read_file","summary":"README.md"}');
+    assert.equal(tool?.kind, "tool");
+    assert.match(String(tool?.text), /read_file/);
+
+    const delta = parseStreamJsonLine('{"type":"content_block_delta","delta":"你好"}');
+    assert.equal(delta?.isDelta, true);
+    assert.equal(delta?.text, "你好");
+
+    const plain = parseStreamJsonLine("正在构建项目...");
+    assert.equal(plain?.kind, "text");
+    assert.equal(plain?.text, "正在构建项目...");
   });
 });

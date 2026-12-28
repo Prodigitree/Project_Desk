@@ -1091,6 +1091,20 @@ export async function dispatchMentionsForMessage(
         });
         if (res.ok) {
           meta.dispatch![member.id] = { status: "in_progress", updated_at: now };
+          meta.live = {
+            actor: member.id,
+            started_at: now,
+            updated_at: now,
+            phase: "已接单，思考中",
+            events: [
+              ...(meta.live?.events ?? []),
+              {
+                ts: now,
+                kind: "status" as const,
+                text: `${member.label} Webhook 已触达，等待回写`,
+              },
+            ].slice(-40),
+          };
           anyActive = true;
           results.push({ member_id: member.id, status: "in_progress" });
         } else {
@@ -1699,3 +1713,327 @@ export async function tryCoalesceMediaWithText(
     message: mapCollabRow(updatedRow as Record<string, unknown>),
   };
 }
+
+// =========================================================================
+// v0.20.1 SSE Streaming Chat Endpoint (OpenAI-compatible stream: true)
+// =========================================================================
+
+function formatSseEvent(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+collabRouter.post("/stream", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = CreateCollabMessageInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "Invalid input", details: parsed.error.flatten() }, 400);
+  }
+  const input = parsed.data;
+  const id = newId();
+  const now = nowIso();
+  const mentions = extractMentions(input.content, input.mentions);
+  const actor = input.actor ?? input.sender;
+  const initialStatus =
+    input.dispatch_status ?? (mentions.length > 0 ? "pending" : "none");
+
+  await c.env.DB.prepare(
+    `INSERT INTO collab_messages (
+       id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, dispatch_error, reply_to_id, metadata_json, content, verdict_json, linked_task_id, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      input.thread_id,
+      input.sender,
+      input.source ?? "web",
+      input.device_name ?? null,
+      JSON.stringify(mentions),
+      input.stage,
+      initialStatus,
+      input.dispatch_error ?? null,
+      input.reply_to_id ?? null,
+      input.metadata ? JSON.stringify(input.metadata) : null,
+      input.content,
+      input.verdict ? JSON.stringify(input.verdict) : null,
+      input.linked_task_id ?? null,
+      now
+    )
+    .run();
+
+  const row = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)
+    .bind(id)
+    .first();
+  const baseMessage = mapCollabRow(row as Record<string, unknown>);
+
+  await writeDualLog(c.env.DB, {
+    entityType: "collab",
+    entityId: id,
+    actor,
+    action: "collab.post",
+    summary: `协作讨论 [${input.thread_id}] ${input.sender}：${input.content.slice(0, 60)}`,
+    before: null,
+    after: baseMessage,
+    context: input.context ?? null,
+  });
+
+  const settings = await loadAppSettingsFromDb(c.env.DB);
+  const streamMember = mentions
+    .map((m) => matchMentionToMember(m, settings.aiMembers))
+    .find((m) => m && m.transport === "openai_api");
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: string, data: unknown) => {
+        controller.enqueue(encoder.encode(formatSseEvent(event, data)));
+      };
+
+      try {
+        if (!streamMember) {
+          let current = baseMessage;
+          if (mentions.length > 0 && input.skip_dispatch !== true) {
+            const disp = await dispatchMentionsForMessage(c.env.DB, baseMessage);
+            if (disp.updatedMessage) current = disp.updatedMessage;
+          }
+          send("message", { message: current });
+          send("done", { ok: true });
+          controller.close();
+          return;
+        }
+
+        const endpoint =
+          (streamMember.endpoint ?? "").trim() || settings.collabLlmEndpoint;
+        const apiKey =
+          (streamMember.apiKey ?? "").trim() || settings.collabLlmApiKey;
+        const model =
+          (streamMember.modelId ?? "").trim() || settings.collabLlmModel;
+
+        if (!endpoint || !apiKey || !model) {
+          const errMsg = "尚未配置模型 API Base URL / Key / Model";
+          await c.env.DB.prepare(
+            `UPDATE collab_messages SET dispatch_status = 'failed', dispatch_error = ? WHERE id = ?`
+          )
+            .bind(errMsg, id)
+            .run();
+          send("error", { message_id: id, error: errMsg });
+          send("done", { ok: false });
+          controller.close();
+          return;
+        }
+
+        const startedAt = nowIso();
+        const events: Array<{
+          ts: string;
+          kind: "status" | "tool" | "text" | "error";
+          text: string;
+        }> = [
+          { ts: startedAt, kind: "status", text: `已连接 ${streamMember.label}，等待首字响应…` },
+        ];
+        const initMeta: CollabMetadata = {
+          ...(baseMessage.metadata ?? {}),
+          live: {
+            actor: streamMember.id,
+            started_at: startedAt,
+            updated_at: startedAt,
+            phase: "连接模型中",
+            events,
+            partial_text: "",
+          },
+        };
+        await c.env.DB.prepare(
+          `UPDATE collab_messages SET dispatch_status = 'in_progress', metadata_json = ? WHERE id = ?`
+        )
+          .bind(JSON.stringify(initMeta), id)
+          .run();
+
+        const liveRow = await c.env.DB.prepare(
+          `SELECT * FROM collab_messages WHERE id = ?`
+        )
+          .bind(id)
+          .first();
+        send("message", {
+          message: liveRow ? mapCollabRow(liveRow as Record<string, unknown>) : baseMessage,
+        });
+        send("progress", { message_id: id, event: events[0], phase: "连接模型中" });
+
+        const upstream = await fetch(resolveChatCompletionsUrl(endpoint), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            stream: true,
+            messages: [
+              {
+                role: "system",
+                content: `你是 ${streamMember.label}（${streamMember.role || "云端 AI 协作助手"}），正在参与 Project Desk 协作讨论频道 #${input.thread_id}。请用简明、直接、可执行的中文回复。`,
+              },
+              { role: "user", content: input.content },
+            ],
+            temperature: 0.3,
+          }),
+        });
+
+        if (!upstream.ok || !upstream.body) {
+          const text = await upstream.text().catch(() => "");
+          const errMsg = `HTTP ${upstream.status}${text ? `: ${text.slice(0, 140)}` : ""}`;
+          const errEvt = { ts: nowIso(), kind: "error" as const, text: errMsg };
+          events.push(errEvt);
+          const failMeta: CollabMetadata = {
+            ...initMeta,
+            live: {
+              actor: streamMember.id,
+              started_at: startedAt,
+              updated_at: errEvt.ts,
+              finished_at: errEvt.ts,
+              phase: "执行失败",
+              events: events.slice(-40),
+            },
+          };
+          await c.env.DB.prepare(
+            `UPDATE collab_messages SET dispatch_status = 'failed', dispatch_error = ?, metadata_json = ? WHERE id = ?`
+          )
+            .bind(errMsg, JSON.stringify(failMeta), id)
+            .run();
+          send("error", { message_id: id, error: errMsg });
+          send("done", { ok: false });
+          controller.close();
+          return;
+        }
+
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let fullText = "";
+        let firstTokenLogged = false;
+        let reasoningLogged = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const json = JSON.parse(payload) as {
+                choices?: Array<{
+                  delta?: { content?: string; reasoning_content?: string };
+                }>;
+              };
+              const delta = json.choices?.[0]?.delta;
+              if (delta?.reasoning_content && !reasoningLogged) {
+                reasoningLogged = true;
+                const ev = {
+                  ts: nowIso(),
+                  kind: "status" as const,
+                  text: "正在思考推理…",
+                };
+                events.push(ev);
+                send("progress", { message_id: id, event: ev, phase: "思考中" });
+              }
+              if (typeof delta?.content === "string" && delta.content.length > 0) {
+                if (!firstTokenLogged) {
+                  firstTokenLogged = true;
+                  const ev = {
+                    ts: nowIso(),
+                    kind: "text" as const,
+                    text: "开始流式输出回复…",
+                  };
+                  events.push(ev);
+                  send("progress", { message_id: id, event: ev, phase: "输出中" });
+                }
+                fullText += delta.content;
+                send("delta", { message_id: id, text: delta.content });
+              }
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
+        }
+
+        const replyText = fullText.trim();
+        if (!replyText) {
+          throw new Error("模型流式返回了空内容");
+        }
+
+        const finishedAt = nowIso();
+        const replyId = newId();
+        await c.env.DB.prepare(
+          `INSERT INTO collab_messages (
+             id, thread_id, sender, source, device_name, mentions_json, stage, dispatch_status, dispatch_error, reply_to_id, metadata_json, content, verdict_json, linked_task_id, created_at
+           ) VALUES (?, ?, ?, 'api', ?, '[]', 'review', 'none', NULL, ?, NULL, ?, NULL, NULL, ?)`
+        )
+          .bind(
+            replyId,
+            input.thread_id,
+            streamMember.id,
+            streamMember.label || model,
+            id,
+            replyText.slice(0, 16000),
+            finishedAt
+          )
+          .run();
+
+        events.push({
+          ts: finishedAt,
+          kind: "status",
+          text: `已完成输出（${replyText.length} 字）`,
+        });
+        const doneMeta: CollabMetadata = {
+          ...initMeta,
+          live: {
+            actor: streamMember.id,
+            started_at: startedAt,
+            updated_at: finishedAt,
+            finished_at: finishedAt,
+            phase: "已完成",
+            events: events.slice(-40),
+          },
+        };
+        await c.env.DB.prepare(
+          `UPDATE collab_messages SET dispatch_status = 'review', dispatch_error = NULL, metadata_json = ? WHERE id = ?`
+        )
+          .bind(JSON.stringify(doneMeta), id)
+          .run();
+
+        const [finalMsgRow, replyRow] = await Promise.all([
+          c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`).bind(id).first(),
+          c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`).bind(replyId).first(),
+        ]);
+
+        send("complete", {
+          message: finalMsgRow ? mapCollabRow(finalMsgRow as Record<string, unknown>) : baseMessage,
+          reply: replyRow ? mapCollabRow(replyRow as Record<string, unknown>) : null,
+        });
+        send("done", { ok: true });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        await c.env.DB.prepare(
+          `UPDATE collab_messages SET dispatch_status = 'failed', dispatch_error = ? WHERE id = ?`
+        )
+          .bind(errMsg.slice(0, 300), id)
+          .run();
+        send("error", { message_id: id, error: errMsg });
+        send("done", { ok: false });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
+});

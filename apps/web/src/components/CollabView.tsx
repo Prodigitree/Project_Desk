@@ -104,6 +104,27 @@ interface CollabViewProps {
   onTriageMessage?: (id: string) => Promise<CollabMessage>;
   onConfirmTriage?: (id: string, actionId: string) => Promise<CollabMessage>;
   onRevertTriage?: (id: string, actionId: string) => Promise<CollabMessage>;
+  onStreamMessage?: (
+    input: {
+      thread_id?: string;
+      sender: string;
+      source?: CollabSource;
+      device_name?: string | null;
+      content: string;
+      stage?: CollabStage;
+    },
+    callbacks: {
+      onMessage?: (msg: CollabMessage) => void;
+      onProgress?: (data: {
+        message_id: string;
+        event: { ts: string; kind: "status" | "tool" | "text" | "error"; text: string };
+        phase?: string;
+      }) => void;
+      onDelta?: (data: { message_id: string; text: string }) => void;
+      onComplete?: (data: { message: CollabMessage; reply: CollabMessage | null }) => void;
+      onError?: (data: { message_id: string; error: string }) => void;
+    }
+  ) => Promise<void>;
 }
 
 const SOURCE_PILLS: Record<string, string> = {
@@ -369,6 +390,160 @@ function TriageSuggestionCard({
   );
 }
 
+function LiveActivityCard({
+  isActive,
+  phase,
+  actorLabel,
+  startedAt,
+  finishedAt,
+  events,
+  partialText,
+  nowMs,
+}: {
+  isActive: boolean;
+  phase?: string;
+  actorLabel?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  events: Array<{ ts: string; kind: "status" | "tool" | "text" | "error"; text: string }>;
+  partialText?: string;
+  nowMs: number;
+}) {
+  const [hidden, setHidden] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
+        setExpanded(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [expanded]);
+
+  const elapsedSec = startedAt
+    ? Math.max(
+        0,
+        Math.round(
+          ((finishedAt ? new Date(finishedAt).getTime() : nowMs) -
+            new Date(startedAt).getTime()) /
+            1000
+        )
+      )
+    : null;
+
+  const visibleEvents = expanded ? events : events.slice(-3);
+  const hasMore = events.length > 3;
+
+  return (
+    <div
+      ref={cardRef}
+      className="mt-2 max-w-xl rounded-xl border border-desk-border bg-desk-bg/70 overflow-hidden text-xs"
+    >
+      {/* Toggle / status bar */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (hidden) {
+            setHidden(false);
+          } else {
+            setExpanded((v) => !v);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            if (hidden) setHidden(false);
+            else setExpanded((v) => !v);
+          }
+        }}
+        className="px-3 py-1.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-desk-bg select-none"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              isActive
+                ? "bg-emerald-500 animate-pulse"
+                : phase === "执行失败"
+                  ? "bg-red-500"
+                  : "bg-slate-400"
+            }`}
+          />
+          <span className="font-medium text-desk-ink truncate">
+            {actorLabel ? `${actorLabel} · ` : ""}
+            {phase || (isActive ? "执行中…" : "过程记录")}
+          </span>
+          {elapsedSec !== null && (
+            <span className="text-[11px] text-desk-muted shrink-0">{elapsedSec}s</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0 text-[11px] text-desk-muted">
+          {!hidden && hasMore && (
+            <span className="inline-flex items-center gap-0.5 text-desk-accent">
+              {expanded ? "收起" : `展开全部 (${events.length})`}
+              {expanded ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronRight className="w-3 h-3" />
+              )}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setHidden((v) => !v);
+              setExpanded(false);
+            }}
+            className="px-1.5 py-0.5 rounded border border-desk-border bg-desk-surface hover:text-desk-ink"
+          >
+            {hidden ? "显示" : "隐藏"}
+          </button>
+        </div>
+      </div>
+
+      {/* Body: default shows latest 3, expanded shows all, click outside collapses */}
+      {!hidden && (visibleEvents.length > 0 || partialText) && (
+        <div
+          className={`px-3 py-2 border-t border-desk-border/60 space-y-1 ${
+            expanded ? "max-h-72 overflow-y-auto" : ""
+          }`}
+        >
+          {visibleEvents.map((ev, idx) => (
+            <div
+              key={`${ev.ts}-${idx}`}
+              className={`flex items-start gap-2 text-[11px] leading-snug ${
+                ev.kind === "error"
+                  ? "text-red-600 dark:text-red-400"
+                  : ev.kind === "tool"
+                    ? "text-desk-accent"
+                    : "text-desk-muted"
+              }`}
+            >
+              <span className="shrink-0 opacity-60 font-mono">
+                {new Date(ev.ts).toTimeString().slice(0, 8)}
+              </span>
+              <span className="break-words min-w-0">{ev.text}</span>
+            </div>
+          ))}
+          {partialText && (
+            <div className="mt-1.5 pt-1.5 border-t border-desk-border/50 text-xs text-desk-ink whitespace-pre-wrap break-words leading-relaxed">
+              {partialText}
+              {isActive && (
+                <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-desk-accent animate-pulse align-middle" />
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CollabView({
   groups,
   projects,
@@ -386,6 +561,7 @@ export function CollabView({
   onTriageMessage,
   onConfirmTriage,
   onRevertTriage,
+  onStreamMessage,
 }: CollabViewProps) {
   const [threadId, setThreadId] = useState("main");
   const [messages, setMessages] = useState<CollabMessage[]>([]);
@@ -394,6 +570,18 @@ export function CollabView({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [liveOverrides, setLiveOverrides] = useState<
+    Record<
+      string,
+      {
+        phase?: string;
+        events: Array<{ ts: string; kind: "status" | "tool" | "text" | "error"; text: string }>;
+        partialText: string;
+        active: boolean;
+      }
+    >
+  >({});
 
   // @mention autocomplete state
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -437,6 +625,26 @@ export function CollabView({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, threadId]);
+
+  const hasInProgress = useMemo(
+    () => messages.some((m) => m.dispatch_status === "in_progress"),
+    [messages]
+  );
+
+  // Poll every 2s ONLY while an in_progress message exists (0 polling when idle)
+  useEffect(() => {
+    if (!hasInProgress || offline) return;
+    const poll = window.setInterval(() => {
+      void onFetchMessages({ threadId })
+        .then((list) => setMessages(list))
+        .catch(() => {});
+    }, 2000);
+    const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      window.clearInterval(poll);
+      window.clearInterval(tick);
+    };
+  }, [hasInProgress, offline, onFetchMessages, threadId]);
 
   const filteredMessages = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -485,17 +693,114 @@ export function CollabView({
     if (!content || sending || offline) return;
     setSending(true);
     try {
-      await onPostMessage({
-        thread_id: threadId,
-        sender: "human",
-        source: "web",
-        device_name: settings.deviceName || "浏览器",
-        content,
-        stage: "proposal",
-      });
-      setDraft("");
-      setMentionQuery(null);
-      await loadMessages();
+      const mentions = Array.from(content.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) =>
+        m[1].toLowerCase()
+      );
+      const shouldStream =
+        Boolean(onStreamMessage) &&
+        mentions.some((id) =>
+          enabledMembers.some(
+            (m) =>
+              m.transport === "openai_api" &&
+              (m.id.toLowerCase() === id || m.aliases.some((a) => a.toLowerCase() === id))
+          )
+        );
+
+      if (shouldStream && onStreamMessage) {
+        setDraft("");
+        setMentionQuery(null);
+        await onStreamMessage(
+          {
+            thread_id: threadId,
+            sender: "human",
+            source: "web",
+            device_name: settings.deviceName || "浏览器",
+            content,
+            stage: "proposal",
+          },
+          {
+            onMessage: (msg) => {
+              setMessages((prev) =>
+                prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+              );
+              if (msg.dispatch_status === "in_progress") {
+                setLiveOverrides((prev) => ({
+                  ...prev,
+                  [msg.id]: {
+                    phase: msg.metadata?.live?.phase || "连接中",
+                    events: (msg.metadata?.live?.events as any) || [],
+                    partialText: "",
+                    active: true,
+                  },
+                }));
+              }
+            },
+            onProgress: ({ message_id, event, phase }) => {
+              setLiveOverrides((prev) => {
+                const cur = prev[message_id] ?? { events: [], partialText: "", active: true };
+                return {
+                  ...prev,
+                  [message_id]: {
+                    ...cur,
+                    phase: phase ?? cur.phase,
+                    events: [...cur.events, event].slice(-40),
+                    active: true,
+                  },
+                };
+              });
+            },
+            onDelta: ({ message_id, text }) => {
+              setLiveOverrides((prev) => {
+                const cur = prev[message_id] ?? { events: [], partialText: "", active: true };
+                return {
+                  ...prev,
+                  [message_id]: {
+                    ...cur,
+                    phase: "输出中",
+                    partialText: cur.partialText + text,
+                    active: true,
+                  },
+                };
+              });
+            },
+            onComplete: ({ message, reply }) => {
+              setLiveOverrides((prev) => {
+                const next = { ...prev };
+                delete next[message.id];
+                return next;
+              });
+              setMessages((prev) => {
+                const updated = prev.map((m) => (m.id === message.id ? message : m));
+                if (reply && !updated.some((m) => m.id === reply.id)) {
+                  return [...updated, reply];
+                }
+                return updated;
+              });
+            },
+            onError: ({ message_id, error }) => {
+              setLiveOverrides((prev) => {
+                const next = { ...prev };
+                delete next[message_id];
+                return next;
+              });
+              onNotify(`流式响应失败：${error}`);
+              void loadMessages();
+            },
+          }
+        );
+      } else {
+        await onPostMessage({
+          thread_id: threadId,
+          sender: "human",
+          source: "web",
+          device_name: settings.deviceName || "浏览器",
+          content,
+          stage: "proposal",
+        });
+        setDraft("");
+        setMentionQuery(null);
+        await loadMessages();
+      }
     } catch (err) {
       onNotify(`发送失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -878,6 +1183,36 @@ export function CollabView({
                         }}
                       />
                     )}
+
+                    {(() => {
+                      const ov = liveOverrides[msg.id];
+                      const live = msg.metadata?.live;
+                      if (!ov && !live && msg.dispatch_status !== "in_progress") return null;
+                      const isActive = Boolean(ov?.active || msg.dispatch_status === "in_progress");
+                      const actorId = live?.actor || msg.mentions?.[0];
+                      const actorLabel = actorId
+                        ? resolveActorLabel(actorId, enabledMembers)
+                        : undefined;
+                      return (
+                        <LiveActivityCard
+                          isActive={isActive}
+                          phase={ov?.phase || live?.phase}
+                          actorLabel={actorLabel}
+                          startedAt={live?.started_at || msg.created_at}
+                          finishedAt={isActive ? undefined : live?.finished_at}
+                          events={
+                            ov?.events ??
+                            ((live?.events as Array<{
+                              ts: string;
+                              kind: "status" | "tool" | "text" | "error";
+                              text: string;
+                            }>) || [])
+                          }
+                          partialText={ov?.partialText || live?.partial_text}
+                          nowMs={nowMs}
+                        />
+                      );
+                    })()}
 
                     {renderReactionBar(msg)}
                   </div>

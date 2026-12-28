@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -64,7 +64,7 @@ export function detectInstalledClis(
         "-p",
         prompt,
         "--output-format",
-        "text",
+        "stream-json",
         ...splitExtraArgs(process.env.AGY_EXTRA_ARGS),
       ],
     },
@@ -149,31 +149,154 @@ export function buildAgentPrompt(
   ].join("\n");
 }
 
-function runCli(
+export interface LiveProgressEvent {
+  ts: string;
+  kind: "status" | "tool" | "text" | "error";
+  text: string;
+}
+
+export interface LiveStatePayload {
+  actor: string;
+  started_at: string;
+  updated_at: string;
+  finished_at?: string;
+  phase: string;
+  events: LiveProgressEvent[];
+  partial_text?: string;
+}
+
+export function parseStreamJsonLine(
+  rawLine: string
+): { kind: "status" | "tool" | "text"; text: string; finalText?: string; isDelta?: boolean } | null {
+  const line = rawLine.trim();
+  if (!line) return null;
+  if (!line.startsWith("{")) {
+    return { kind: "text", text: line.slice(0, 240), isDelta: false };
+  }
+  try {
+    const obj = JSON.parse(line) as Record<string, unknown>;
+    const type = String(obj.type ?? obj.event ?? "").toLowerCase();
+    if (type.includes("tool") || obj.tool_name || obj.tool) {
+      const name = String(obj.tool_name ?? obj.name ?? obj.tool ?? "tool");
+      const summary = obj.summary ?? obj.input ?? "";
+      const detail =
+        typeof summary === "string"
+          ? summary.slice(0, 100)
+          : summary
+            ? JSON.stringify(summary).slice(0, 100)
+            : "";
+      return {
+        kind: "tool",
+        text: `调用工具 ${name}${detail ? `：${detail}` : ""}`,
+      };
+    }
+    if (type === "result" && typeof obj.result === "string") {
+      return {
+        kind: "status",
+        text: "已生成最终回复",
+        finalText: obj.result,
+      };
+    }
+    if (typeof obj.delta === "string" && obj.delta.length > 0) {
+      return { kind: "text", text: obj.delta, isDelta: true };
+    }
+    if (typeof obj.text === "string" && obj.text.trim()) {
+      return { kind: "text", text: obj.text.trim(), isDelta: false };
+    }
+    if (obj.message && typeof obj.message === "object") {
+      const msg = obj.message as { content?: unknown };
+      if (typeof msg.content === "string" && msg.content.trim()) {
+        return { kind: "text", text: msg.content.trim(), finalText: msg.content.trim() };
+      }
+      if (Array.isArray(msg.content)) {
+        const textParts = msg.content
+          .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
+          .filter(Boolean)
+          .join("");
+        if (textParts.trim()) {
+          return { kind: "text", text: textParts.trim(), finalText: textParts.trim() };
+        }
+      }
+    }
+    if (type) {
+      return { kind: "status", text: `事件：${type}` };
+    }
+    return null;
+  } catch {
+    return { kind: "text", text: line.slice(0, 240), isDelta: false };
+  }
+}
+
+function runCliStreaming(
   bin: string,
   args: string[],
   cwd: string,
-  timeoutMs: number
+  timeoutMs: number,
+  onProgress: (ev: { kind: "status" | "tool" | "text" | "error"; text: string; finalText?: string; isDelta?: boolean }) => void
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
-      bin,
-      args,
-      {
-        cwd,
-        timeout: timeoutMs,
-        maxBuffer: 4 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (err, stdout, stderr) => {
-        if (err) {
-          const detail = (stderr || stdout || err.message || String(err)).trim();
-          reject(new Error(detail.slice(0, 300)));
-          return;
-        }
-        resolve(String(stdout || "").trim());
+    const child = spawn(bin, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdoutBuf = "";
+    let stderrBuf = "";
+    let rawStdout = "";
+    let finalResult = "";
+    let deltaText = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGTERM");
+      reject(new Error(`CLI 执行超时 (${Math.round(timeoutMs / 1000)}s)`));
+    }, timeoutMs);
+
+    const handleLine = (line: string) => {
+      const parsed = parseStreamJsonLine(line);
+      if (!parsed) return;
+      if (parsed.finalText) finalResult = parsed.finalText;
+      if (parsed.isDelta) deltaText += parsed.text;
+      onProgress(parsed);
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      const s = chunk.toString("utf8");
+      rawStdout += s;
+      stdoutBuf += s;
+      const lines = stdoutBuf.split(/\r?\n/);
+      stdoutBuf = lines.pop() ?? "";
+      for (const l of lines) handleLine(l);
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const s = chunk.toString("utf8");
+      stderrBuf += s;
+      const t = s.trim();
+      if (t) onProgress({ kind: "status", text: t.slice(0, 140) });
+    });
+
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (stdoutBuf.trim()) handleLine(stdoutBuf);
+      if (settled) return;
+      settled = true;
+      if (code !== 0) {
+        const detail = (stderrBuf || rawStdout || `退出码 ${code}`).trim();
+        reject(new Error(detail.slice(0, 300)));
+        return;
       }
-    );
+      resolve((finalResult || deltaText || rawStdout).trim());
+    });
   });
 }
 
@@ -184,7 +307,12 @@ export interface ProcessDeps {
   deviceName: string;
   patchMessage: (
     id: string,
-    body: { dispatch_status: string; dispatch_error: string | null; actor: string }
+    body: {
+      dispatch_status?: string;
+      dispatch_error?: string | null;
+      metadata?: { live: LiveStatePayload };
+      actor: string;
+    }
   ) => Promise<void>;
   postReply: (body: {
     thread_id: string;
@@ -196,17 +324,38 @@ export interface ProcessDeps {
     content: string;
     skip_dispatch: true;
   }) => Promise<void>;
-  executeCli: (bin: string, args: string[], cwd: string) => Promise<string>;
+  executeCli: (
+    bin: string,
+    args: string[],
+    cwd: string,
+    onProgress: (ev: { kind: "status" | "tool" | "text" | "error"; text: string; isDelta?: boolean }) => void
+  ) => Promise<string>;
 }
 
 export async function processPendingMessage(
   msg: DeskCollabMsg,
   deps: ProcessDeps
 ): Promise<{ status: "review" | "failed"; error?: string }> {
+  const startedAt = new Date().toISOString();
+  const events: LiveProgressEvent[] = [
+    { ts: startedAt, kind: "status", text: `已接单，正在启动 ${deps.agent.label}…` },
+  ];
+  let partialText = "";
+  let lastFlush = 0;
+
   // 1. Honest 👀 receipt: mark in_progress BEFORE invoking CLI
   await deps.patchMessage(msg.id, {
     dispatch_status: "in_progress",
     dispatch_error: null,
+    metadata: {
+      live: {
+        actor: deps.agent.id,
+        started_at: startedAt,
+        updated_at: startedAt,
+        phase: "启动中",
+        events: [...events],
+      },
+    },
     actor: deps.agent.id,
   });
 
@@ -218,8 +367,41 @@ export async function processPendingMessage(
   const prompt = buildAgentPrompt(msg, projectName);
   const args = deps.agent.buildArgs(prompt);
 
+  const onProgress = (ev: {
+    kind: "status" | "tool" | "text" | "error";
+    text: string;
+    isDelta?: boolean;
+  }) => {
+    const ts = new Date().toISOString();
+    if (ev.isDelta) {
+      partialText = (partialText + ev.text).slice(-1200);
+    } else if (ev.text.trim()) {
+      events.push({ ts, kind: ev.kind, text: ev.text.trim().slice(0, 200) });
+      if (events.length > 40) events.splice(0, events.length - 40);
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastFlush >= 1500) {
+      lastFlush = nowMs;
+      void deps
+        .patchMessage(msg.id, {
+          metadata: {
+            live: {
+              actor: deps.agent.id,
+              started_at: startedAt,
+              updated_at: ts,
+              phase: ev.kind === "tool" ? "调用工具中" : ev.isDelta ? "输出中" : "执行中",
+              events: [...events],
+              ...(partialText ? { partial_text: partialText } : {}),
+            },
+          },
+          actor: deps.agent.id,
+        })
+        .catch(() => {});
+    }
+  };
+
   try {
-    const output = (await deps.executeCli(deps.agent.bin, args, cwd)).trim();
+    const output = (await deps.executeCli(deps.agent.bin, args, cwd, onProgress)).trim();
     if (!output) {
       throw new Error("本地 CLI 返回了空内容");
     }
@@ -235,19 +417,44 @@ export async function processPendingMessage(
       skip_dispatch: true,
     });
 
+    const finishedAt = new Date().toISOString();
+    events.push({ ts: finishedAt, kind: "status", text: `已完成输出（${output.length} 字）` });
+
     // 2. Honest 👌 receipt: mark review ONLY after reply is written back
     await deps.patchMessage(msg.id, {
       dispatch_status: "review",
       dispatch_error: null,
+      metadata: {
+        live: {
+          actor: deps.agent.id,
+          started_at: startedAt,
+          updated_at: finishedAt,
+          finished_at: finishedAt,
+          phase: "已完成",
+          events: events.slice(-40),
+        },
+      },
       actor: deps.agent.id,
     });
 
     return { status: "review" };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
+    const failedAt = new Date().toISOString();
+    events.push({ ts: failedAt, kind: "error", text: errMsg.slice(0, 200) });
     await deps.patchMessage(msg.id, {
       dispatch_status: "failed",
       dispatch_error: errMsg.slice(0, 300),
+      metadata: {
+        live: {
+          actor: deps.agent.id,
+          started_at: startedAt,
+          updated_at: failedAt,
+          finished_at: failedAt,
+          phase: "执行失败",
+          events: events.slice(-40),
+        },
+      },
       actor: deps.agent.id,
     });
     return { status: "failed", error: errMsg };
@@ -280,7 +487,12 @@ function createApiHelpers(apiUrl: string, apiToken: string) {
     },
     patchMessage: async (
       id: string,
-      body: { dispatch_status: string; dispatch_error: string | null; actor: string }
+      body: {
+        dispatch_status?: string;
+        dispatch_error?: string | null;
+        metadata?: { live: LiveStatePayload };
+        actor: string;
+      }
     ) => {
       await fetch(`${base}/api/v1/collab/${encodeURIComponent(id)}`, {
         method: "PATCH",
@@ -395,7 +607,8 @@ async function main(): Promise<void> {
             deviceName,
             patchMessage: api.patchMessage,
             postReply: api.postReply,
-            executeCli: (bin, args, cwd) => runCli(bin, args, cwd, timeoutMs),
+            executeCli: (bin, args, cwd, onProgress) =>
+              runCliStreaming(bin, args, cwd, timeoutMs, onProgress),
           });
           console.log(
             `[local-daemon] 完成 ${msg.id}: ${result.status}${result.error ? ` (${result.error})` : ""}`

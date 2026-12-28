@@ -302,6 +302,67 @@ export function createApiClient(settings: AppSettings) {
         body: { ...input, actor: input.sender },
       }),
 
+    streamCollabMessage: async (
+      input: {
+        thread_id?: string;
+        sender: string;
+        source?: CollabSource;
+        device_name?: string | null;
+        content: string;
+        stage?: CollabStage;
+      },
+      callbacks: {
+        onMessage?: (msg: CollabMessage) => void;
+        onProgress?: (data: {
+          message_id: string;
+          event: { ts: string; kind: "status" | "tool" | "text" | "error"; text: string };
+          phase?: string;
+        }) => void;
+        onDelta?: (data: { message_id: string; text: string }) => void;
+        onComplete?: (data: { message: CollabMessage; reply: CollabMessage | null }) => void;
+        onError?: (data: { message_id: string; error: string }) => void;
+      }
+    ) => {
+      const res = await fetch(buildUrl(settings.apiUrl, "/api/v1/collab/stream"), {
+        method: "POST",
+        headers: headers(true),
+        body: JSON.stringify({ ...input, actor: input.sender }),
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text().catch(() => "");
+        throw new DeskApiError(res.status, text || `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const blocks = buf.split(/\r?\n\r?\n/);
+        buf = blocks.pop() ?? "";
+        for (const block of blocks) {
+          let eventName = "message";
+          let dataRaw = "";
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataRaw += line.slice(5).trim();
+          }
+          if (!dataRaw) continue;
+          try {
+            const payload = JSON.parse(dataRaw) as any;
+            if (eventName === "message" && payload.message) callbacks.onMessage?.(payload.message);
+            else if (eventName === "progress") callbacks.onProgress?.(payload);
+            else if (eventName === "delta") callbacks.onDelta?.(payload);
+            else if (eventName === "complete") callbacks.onComplete?.(payload);
+            else if (eventName === "error") callbacks.onError?.(payload);
+          } catch {
+            // ignore malformed SSE block
+          }
+        }
+      }
+    },
+
     updateCollabMessage: (
       id: string,
       patch: {
