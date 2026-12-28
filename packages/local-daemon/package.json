@@ -1,0 +1,17 @@
+{
+  "name": "@project-desk/local-daemon",
+  "version": "0.20.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency local CLI auto-listener daemon for Project Desk (Antigravity / Codex / Gemini CLI)",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "doctor": "node dist/index.js --doctor",
+    "test": "node --experimental-strip-types --test src/index.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

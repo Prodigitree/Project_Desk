@@ -1,6 +1,6 @@
 {
   "name": "@project-desk/mcp-server",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "type": "module",
   "bin": {
     "project-desk-mcp": "./dist/index.js"
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.11.0",
-    "@project-desk/shared": "0.19.2",
+    "@project-desk/shared": "0.20.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {

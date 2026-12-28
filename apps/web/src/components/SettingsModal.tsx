@@ -38,7 +38,7 @@ import { COMMON_TIMEZONES } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.19.2";
+const CURRENT_VERSION = "0.20.0";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -550,8 +550,24 @@ export function SettingsModal({
                         />
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          ⚪ 共享读写（MCP）
+                        <label className="inline-flex items-center gap-1 text-[11px] text-desk-muted cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(m.autoReply)}
+                            onChange={(e) =>
+                              updateMember(m.id, { autoReply: e.target.checked })
+                            }
+                          />
+                          自动响应
+                        </label>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] ${
+                            m.autoReply
+                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {m.autoReply ? "🟢 自动响应（本地 CLI）" : "⚪ 共享读写（MCP）"}
                         </span>
                         <button
                           type="button"
@@ -617,6 +633,20 @@ export function SettingsModal({
                     <div className="px-3 pb-3 space-y-2 text-xs text-desk-muted">
                       <p>1. 构建本地 MCP：`npm --workspace @project-desk/mcp-server run build`</p>
                       <p>2. 配置 `PROJECT_DESK_API_URL` 与 `PROJECT_DESK_API_TOKEN` 环境变量。</p>
+                      <p>3. 启动本地 CLI 自动监听守护进程（可选）：</p>
+                      <div className="flex items-center gap-2">
+                        <code className="flex-1 truncate px-2 py-1 rounded bg-desk-surface border border-desk-border">
+                          npm run start:local-daemon
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => copyText("localDaemon", "npm run start:local-daemon")}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-desk-border bg-desk-surface"
+                        >
+                          {copiedKey === "localDaemon" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          复制命令
+                        </button>
+                      </div>
                       <div className="flex items-center gap-2">
                         <code className="flex-1 truncate px-2 py-1 rounded bg-desk-surface border border-desk-border">
                           {apiBase}

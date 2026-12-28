@@ -575,14 +575,30 @@ collabRouter.patch("/:id", async (c) => {
   const actor = input.actor ?? "human";
 
   const nextDispatch = input.dispatch_status ?? before.dispatch_status;
+  const nextError =
+    input.dispatch_error !== undefined
+      ? input.dispatch_error
+      : nextDispatch === "in_progress" || nextDispatch === "review" || nextDispatch === "done"
+        ? null
+        : before.dispatch_error ?? null;
+  const nextMetadata =
+    input.metadata !== undefined
+      ? input.metadata
+        ? JSON.stringify(input.metadata)
+        : null
+      : before.metadata
+        ? JSON.stringify(before.metadata)
+        : null;
   const nextLinked =
     input.linked_task_id !== undefined ? input.linked_task_id : before.linked_task_id;
   const nextStage = input.stage ?? before.stage;
 
   await c.env.DB.prepare(
-    `UPDATE collab_messages SET dispatch_status = ?, linked_task_id = ?, stage = ? WHERE id = ?`
+    `UPDATE collab_messages
+     SET dispatch_status = ?, dispatch_error = ?, metadata_json = ?, linked_task_id = ?, stage = ?
+     WHERE id = ?`
   )
-    .bind(nextDispatch, nextLinked, nextStage, id)
+    .bind(nextDispatch, nextError, nextMetadata, nextLinked, nextStage, id)
     .run();
 
   const updatedRow = await c.env.DB.prepare(`SELECT * FROM collab_messages WHERE id = ?`)

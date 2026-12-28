@@ -1,6 +1,6 @@
 {
   "name": "project-desk",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "private": true,
   "description": "Daily: Project Desk — Human + Multi-AI Collaborative Task & Project Sync Hub",
   "workspaces": [
@@ -8,12 +8,13 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace @project-desk/shared run build && npm --workspace @project-desk/mcp-server run build && npm --workspace @project-desk/feishu-bridge run build && npm --workspace @project-desk/wechat-clawbot run build && npm --workspace @project-desk/web run build",
-    "typecheck": "npm --workspace @project-desk/shared run typecheck && npm --workspace @project-desk/api run typecheck && npm --workspace @project-desk/mcp-server run typecheck && npm --workspace @project-desk/feishu-bridge run typecheck && npm --workspace @project-desk/wechat-clawbot run typecheck && npm --workspace @project-desk/web run typecheck",
-    "test": "npm --workspace @project-desk/shared run test && npm --workspace @project-desk/api run test",
+    "build": "npm --workspace @project-desk/shared run build && npm --workspace @project-desk/mcp-server run build && npm --workspace @project-desk/feishu-bridge run build && npm --workspace @project-desk/wechat-clawbot run build && npm --workspace @project-desk/local-daemon run build && npm --workspace @project-desk/web run build",
+    "typecheck": "npm --workspace @project-desk/shared run typecheck && npm --workspace @project-desk/api run typecheck && npm --workspace @project-desk/mcp-server run typecheck && npm --workspace @project-desk/feishu-bridge run typecheck && npm --workspace @project-desk/wechat-clawbot run typecheck && npm --workspace @project-desk/local-daemon run typecheck && npm --workspace @project-desk/web run typecheck",
+    "test": "npm --workspace @project-desk/shared run test && npm --workspace @project-desk/api run test && npm --workspace @project-desk/local-daemon run test",
     "dev:api": "npm --workspace @project-desk/api run dev",
     "dev:web": "npm --workspace @project-desk/web run dev",
-    "start:feishu": "npm --workspace @project-desk/feishu-bridge run start"
+    "start:feishu": "npm --workspace @project-desk/feishu-bridge run start",
+    "start:local-daemon": "npm --workspace @project-desk/local-daemon run start"
   },
   "engines": {
     "node": ">=22.0.0"
