@@ -71,6 +71,15 @@ function getSourceBadge(source?: string): { label: string; cls: string } {
   };
 }
 
+function shortBrief(raw: string): string {
+  const first = raw
+    .split("\n")
+    .map((s) => s.trim())
+    .find(Boolean);
+  if (!first) return "";
+  return first.length > 36 ? `${first.slice(0, 36)}…` : first;
+}
+
 export function ControlTowerView({
   snapshot,
   collabMessages,
@@ -114,7 +123,6 @@ export function ControlTowerView({
     return oldest;
   }, null);
 
-  // Group in-progress tasks by owner_ai
   const groupedInProgress = new Map<string, Task[]>();
   for (const task of inProgressTasks) {
     const owner = resolveActorLabel(task.owner_ai, settings.actorProfiles) || "未分配";
@@ -132,6 +140,7 @@ export function ControlTowerView({
   );
 
   const projectSections = useMemo(() => {
+    const priRank: Record<string, number> = { p0: 0, p1: 1, p2: 2, p3: 3 };
     return snapshot.groups
       .map((g) => {
         const items = snapshot.projects
@@ -142,21 +151,13 @@ export function ControlTowerView({
               (p.status !== "completed" && p.status !== "archived")
           )
           .map((p) => {
-            const openTasks = snapshot.tasks.filter(
-              (t) => t.project_id === p.id && t.status !== "done"
-            );
-            const focusTask =
-              openTasks.find((t) => t.status === "in_progress") ??
-              openTasks.find((t) => t.status === "blocked") ??
-              openTasks.find((t) => t.next_action.trim() !== "") ??
-              openTasks[0];
-            const nextStep = focusTask
-              ? focusTask.next_action.trim() || focusTask.title
-              : "";
+            const openTasks = snapshot.tasks
+              .filter((t) => t.project_id === p.id && t.status !== "done")
+              .sort((a, b) => (priRank[a.priority] ?? 9) - (priRank[b.priority] ?? 9));
             return {
               project: p,
               openCount: openTasks.length,
-              nextStep,
+              topTasks: openTasks.slice(0, 3),
             };
           });
         return { group: g, items };
@@ -165,26 +166,26 @@ export function ControlTowerView({
   }, [snapshot.groups, snapshot.projects, snapshot.tasks, showCompletedProjects]);
 
   return (
-    <div className="grid gap-3.5 lg:grid-cols-[1fr_290px] xl:grid-cols-[1fr_310px] items-start">
-      {/* LEFT: Compact existing Control Tower content */}
-      <div className="min-w-0 space-y-3.5">
-        {/* Compact 4-metric strip */}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+    <div className="grid min-h-[calc(100vh-5rem)] gap-4 lg:grid-cols-[1fr_320px] xl:grid-cols-[1fr_350px] items-stretch">
+      {/* LEFT: Scaled-up balanced Control Tower cards */}
+      <div className="flex min-w-0 flex-col gap-4">
+        {/* Top 4 metric cards */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <button
             type="button"
             onClick={() => onNavigate("calendar")}
-            className="rounded-xl border border-desk-border bg-desk-surface px-3.5 py-2.5 text-left shadow-sm transition hover:border-sky-300/70 dark:hover:border-sky-700/70"
+            className="rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:border-sky-300/70 dark:hover:border-sky-700/70"
           >
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-desk-muted">
-              <CalendarDays className="h-3.5 w-3.5 text-sky-500" />
+            <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
+                <CalendarDays className="h-3.5 w-3.5" />
+              </span>
               今日节奏
             </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-base font-bold tracking-tight text-desk-ink tabular-nums">
-                {todayYmd.slice(5)} {todayWeekday}
-              </span>
+            <div className="mt-2 text-lg font-bold tracking-tight text-desk-ink tabular-nums">
+              {todayYmd.slice(5)} {todayWeekday}
             </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-desk-muted">
+            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-desk-muted">
               {todayInfo && (
                 <span
                   className={
@@ -203,16 +204,18 @@ export function ControlTowerView({
           <button
             type="button"
             onClick={() => onNavigate("table")}
-            className="rounded-xl border border-desk-border bg-desk-surface px-3.5 py-2.5 text-left shadow-sm transition hover:border-indigo-300/70 dark:hover:border-indigo-700/70"
+            className="rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:border-indigo-300/70 dark:hover:border-indigo-700/70"
           >
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-desk-muted">
-              <Zap className="h-3.5 w-3.5 text-indigo-500" />
+            <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
+                <Zap className="h-3.5 w-3.5" />
+              </span>
               推进中
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums tracking-tight text-desk-ink">
+            <div className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-desk-ink">
               {inProgressTasks.length}
             </div>
-            <div className="mt-0.5 text-[11px] text-desk-muted">
+            <div className="mt-1 text-[11px] text-desk-muted">
               {groupedInProgress.size} 个执行方
             </div>
           </button>
@@ -220,16 +223,18 @@ export function ControlTowerView({
           <button
             type="button"
             onClick={() => onNavigate("table")}
-            className="rounded-xl border border-desk-border bg-desk-surface px-3.5 py-2.5 text-left shadow-sm transition hover:border-rose-300/70 dark:hover:border-rose-700/70"
+            className="rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:border-rose-300/70 dark:hover:border-rose-700/70"
           >
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-desk-muted">
-              <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
+            <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+                <AlertTriangle className="h-3.5 w-3.5" />
+              </span>
               卡点与等待
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums tracking-tight text-desk-ink">
+            <div className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-desk-ink">
               {blockedTasks.length}
             </div>
-            <div className="mt-0.5 text-[11px] text-desk-muted">
+            <div className="mt-1 text-[11px] text-desk-muted">
               {longestWaitIso ? `最长 ${formatWaitDuration(longestWaitIso)}` : "无阻塞"}
             </div>
           </button>
@@ -237,50 +242,52 @@ export function ControlTowerView({
           <button
             type="button"
             onClick={() => onNavigate("collab")}
-            className="rounded-xl border border-desk-border bg-desk-surface px-3.5 py-2.5 text-left shadow-sm transition hover:border-amber-300/70 dark:hover:border-amber-700/70"
+            className="rounded-2xl border border-desk-border bg-desk-surface p-4 text-left shadow-sm transition hover:border-amber-300/70 dark:hover:border-amber-700/70"
           >
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-desk-muted">
-              <MessageSquare className="h-3.5 w-3.5 text-amber-500" />
+            <div className="flex items-center gap-2 text-xs font-medium text-desk-muted">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+                <MessageSquare className="h-3.5 w-3.5" />
+              </span>
               待处理协同
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums tracking-tight text-desk-ink">
+            <div className="mt-2 text-2xl font-bold tabular-nums tracking-tight text-desk-ink">
               {activeCollab.length}
             </div>
-            <div className="mt-0.5 text-[11px] text-desk-muted">
+            <div className="mt-1 text-[11px] text-desk-muted">
               {collabMessages.length} 条近期消息
             </div>
           </button>
         </div>
 
-        {/* In-progress tasks (compact) */}
-        <div className="rounded-2xl border border-desk-border bg-desk-surface p-3.5 shadow-sm">
-          <div className="mb-2.5 flex items-center justify-between">
-            <h2 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+        {/* In-progress tasks (stretches gracefully) */}
+        <div className="flex flex-1 flex-col rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               推进中任务
             </h2>
             <button
               type="button"
               onClick={() => onNavigate("table")}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
             >
-              任务表
+              查看任务表
               <ArrowRight className="h-3 w-3" />
             </button>
           </div>
 
           {inProgressTasks.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-400 dark:border-slate-800">
+            <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 py-10 text-xs text-slate-400 dark:border-slate-800">
               无进行中任务
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {Array.from(groupedInProgress.entries()).map(([owner, tasks]) => (
                 <div key={owner}>
-                  <div className="mb-1 flex items-center gap-1.5">
-                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  <div className="mb-1.5 flex items-center gap-2">
+                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                       {owner}
                     </span>
-                    <span className="text-[10px] tabular-nums text-slate-400">
+                    <span className="text-[11px] tabular-nums text-slate-400">
                       {tasks.length}
                     </span>
                   </div>
@@ -292,7 +299,7 @@ export function ControlTowerView({
                       return (
                         <div
                           key={task.id}
-                          className="flex items-start gap-2 px-3 py-2 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                          className="flex items-start gap-2.5 px-3.5 py-2.5 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
                         >
                           <button
                             type="button"
@@ -300,41 +307,41 @@ export function ControlTowerView({
                             className="mt-0.5 text-slate-300 hover:text-emerald-500"
                             title="标记完成"
                           >
-                            <Circle className="h-3.5 w-3.5" />
+                            <Circle className="h-4 w-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => onSelectTask(task)}
                             className="min-w-0 flex-1 text-left"
                           >
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
                               {grp?.color && (
                                 <span
                                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                                   style={{ backgroundColor: grp.color }}
                                 />
                               )}
-                              <span className="truncate text-xs font-medium text-slate-800 dark:text-slate-100">
+                              <span className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">
                                 {task.title}
                               </span>
                               <span
-                                className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium ${pri.badge}`}
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${pri.badge}`}
                               >
                                 {pri.label}
                               </span>
                               {proj && (
-                                <span className="shrink-0 text-[10px] text-desk-muted">
+                                <span className="shrink-0 text-[11px] text-desk-muted">
                                   {proj.name}
                                 </span>
                               )}
                             </div>
                             {task.next_action && (
-                              <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                                {task.next_action}
+                              <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                                下一步：{task.next_action}
                               </p>
                             )}
                           </button>
-                          <span className="shrink-0 text-[10px] text-slate-400">
+                          <span className="shrink-0 text-[11px] text-slate-400">
                             {formatWaitDuration(task.updated_at)}
                           </span>
                         </div>
@@ -347,37 +354,36 @@ export function ControlTowerView({
           )}
         </div>
 
-        {/* Bottom 2-col compact cards: Blockers + Active Collab */}
-        <div className="grid gap-3.5 md:grid-cols-2">
-          {/* Blockers */}
-          <div className="rounded-2xl border border-desk-border bg-desk-surface p-3.5 shadow-sm">
-            <h2 className="mb-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+        {/* Bottom 2-col cards: Blockers + Active Collab (expanded to fill cleanly) */}
+        <div className="grid flex-1 gap-4 md:grid-cols-2">
+          <div className="flex flex-col rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:p-5">
+            <h2 className="mb-3 text-sm font-bold text-slate-900 dark:text-slate-100">
               卡点与等待
             </h2>
             {blockedTasks.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-400 dark:border-slate-800">
+              <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-xs text-slate-400 dark:border-slate-800">
                 无阻塞项
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {blockedTasks.slice(0, 5).map((task) => (
+              <div className="space-y-2">
+                {blockedTasks.slice(0, 6).map((task) => (
                   <button
                     key={task.id}
                     type="button"
                     onClick={() => onSelectTask(task)}
-                    className="block w-full rounded-xl border border-rose-100 bg-rose-50/40 px-2.5 py-2 text-left transition hover:border-rose-200 dark:border-rose-950/60 dark:bg-rose-950/20"
+                    className="block w-full rounded-xl border border-rose-100 bg-rose-50/40 px-3 py-2.5 text-left transition hover:border-rose-200 dark:border-rose-950/60 dark:bg-rose-950/20"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                         {task.title}
                       </span>
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-950 dark:text-rose-300">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-950 dark:text-rose-300">
                         <Clock className="h-2.5 w-2.5" />
                         {formatWaitDuration(task.updated_at)}
                       </span>
                     </div>
                     {task.blocker && (
-                      <p className="mt-0.5 truncate text-[11px] text-rose-700/80 dark:text-rose-300/80">
+                      <p className="mt-1 truncate text-[11px] text-rose-700/80 dark:text-rose-300/80">
                         {task.blocker}
                       </p>
                     )}
@@ -387,35 +393,34 @@ export function ControlTowerView({
             )}
           </div>
 
-          {/* Active Collab */}
-          <div className="rounded-2xl border border-desk-border bg-desk-surface p-3.5 shadow-sm">
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+          <div className="flex flex-col rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 活跃协同链路
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigate("collab")}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
               >
-                协作室
+                进入协作室
                 <ArrowRight className="h-3 w-3" />
               </button>
             </div>
             {activeCollab.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-400 dark:border-slate-800">
+              <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-xs text-slate-400 dark:border-slate-800">
                 暂无待处理协同
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {activeCollab.slice(0, 4).map((msg) => {
+              <div className="space-y-2">
+                {activeCollab.slice(0, 6).map((msg) => {
                   const src = getSourceBadge(msg.source);
                   const senderLabel =
                     resolveActorLabel(msg.sender, settings.actorProfiles) || msg.sender;
                   return (
                     <div
                       key={msg.id}
-                      className="rounded-xl border border-slate-100 bg-slate-50/60 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-800/40"
+                      className="rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
@@ -434,13 +439,13 @@ export function ControlTowerView({
                         <button
                           type="button"
                           onClick={() => void onUpdateCollabStatus(msg.id, "done")}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:border-emerald-300 hover:text-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                         >
-                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          <CheckCircle2 className="h-3 w-3" />
                           解决
                         </button>
                       </div>
-                      <p className="mt-1 line-clamp-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      <p className="mt-1 line-clamp-1 text-xs text-slate-600 dark:text-slate-300">
                         {msg.content}
                       </p>
                     </div>
@@ -452,11 +457,11 @@ export function ControlTowerView({
         </div>
       </div>
 
-      {/* RIGHT: Single-column project overview (1 project per row, calm & readable) */}
-      <aside className="rounded-2xl border border-desk-border bg-desk-surface shadow-sm overflow-hidden">
-        <div className="flex items-center justify-between border-b border-desk-border px-3.5 py-2.5">
+      {/* RIGHT: V2-style compact group & project cards */}
+      <aside className="flex flex-col gap-2.5">
+        <div className="flex items-center justify-between px-1">
           <h2 className="text-xs font-bold text-desk-ink">项目总览</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             {completedProjectCount > 0 && (
               <button
                 type="button"
@@ -476,54 +481,90 @@ export function ControlTowerView({
           </div>
         </div>
 
-        <div className="divide-y divide-desk-border/70">
-          {projectSections.map(({ group, items }) => (
-            <div key={group.id}>
-              <div
-                className="flex items-center gap-1.5 bg-desk-surfaceMuted/50 px-3.5 py-1.5 text-[11px] font-bold"
-                style={{ color: group.color || undefined }}
-              >
+        {projectSections.map(({ group, items }) => {
+          const color = group.color || "#64748b";
+          return (
+            <div
+              key={group.id}
+              className="rounded-2xl border border-desk-border bg-desk-surface p-2.5 shadow-sm space-y-2"
+            >
+              <div className="flex items-center gap-1.5 px-1">
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: group.color || "#64748b" }}
+                  style={{ backgroundColor: color }}
                 />
-                <span className="truncate">{group.name}</span>
+                <span className="text-xs font-bold text-desk-ink">{group.name}</span>
+                <span className="text-[11px] tabular-nums text-desk-muted">
+                  {items.length}
+                </span>
               </div>
-              <div className="divide-y divide-desk-border/60">
-                {items.map(({ project, openCount, nextStep }) => {
+
+              <div className="space-y-1.5">
+                {items.map(({ project, openCount, topTasks }) => {
                   const isDone =
                     project.status === "completed" || project.status === "archived";
+                  const briefLine = shortBrief(project.brief);
                   return (
                     <div
                       key={project.id}
-                      className={`px-3.5 py-2.5 ${isDone ? "opacity-60" : ""}`}
+                      className={`rounded-xl border border-desk-border/80 bg-desk-surfaceMuted/40 p-2.5 space-y-1.5 ${
+                        isDone ? "opacity-60" : ""
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-desk-ink">
+                        <span className="truncate text-xs font-bold text-desk-ink">
                           {project.name}
                         </span>
                         {isDone ? (
-                          <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                          <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
                             已完成
                           </span>
                         ) : (
-                          <span className="shrink-0 text-[11px] tabular-nums text-desk-muted">
+                          <span
+                            className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums"
+                            style={{ backgroundColor: `${color}22`, color }}
+                          >
                             {openCount}
                           </span>
                         )}
                       </div>
-                      {nextStep && !isDone && (
-                        <p className="mt-0.5 truncate text-[11px] text-desk-muted">
-                          {nextStep}
-                        </p>
+
+                      {briefLine && (
+                        <div className="truncate text-[11px] text-desk-muted">
+                          {briefLine}
+                        </div>
+                      )}
+
+                      {!isDone && topTasks.length > 0 && (
+                        <div className="space-y-1 border-t border-desk-border/60 pt-1.5">
+                          {topTasks.map((t) => (
+                            <div
+                              key={t.id}
+                              className="flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <span className="truncate text-desk-ink/90">{t.title}</span>
+                              <span
+                                className={`shrink-0 font-mono text-[10px] font-bold ${
+                                  t.priority === "p0"
+                                    ? "text-rose-500"
+                                    : t.priority === "p1"
+                                      ? "text-amber-500"
+                                      : "text-sky-500"
+                                }`}
+                              >
+                                {t.priority.toUpperCase()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
                   );
                 })}
               </div>
             </div>
-          ))}
-        </div>
+          );
+        })}
       </aside>
     </div>
   );

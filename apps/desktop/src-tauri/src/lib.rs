@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Clone)]
 pub struct DaemonStatus {
@@ -12,14 +12,29 @@ pub struct DaemonStatus {
     last_error: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct DesktopPrefs {
+    pub widget_show_on_startup: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct WidgetState {
+    supported: bool,
+    visible: bool,
+    show_on_startup: bool,
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop_daemon {
-    use super::DaemonStatus;
+    use super::{DaemonStatus, DesktopPrefs, WidgetState};
     use std::collections::VecDeque;
+    use std::fs;
     use std::io::{BufRead, BufReader};
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::{AppHandle, Manager, State};
 
     const MAX_LOG_LINES: usize = 80;
@@ -47,6 +62,146 @@ mod desktop_daemon {
 
     #[derive(Clone, Default)]
     pub struct DaemonState(pub Arc<Mutex<DaemonInner>>);
+
+    fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
+        let dir = app.path().app_config_dir().ok()?;
+        let _ = fs::create_dir_all(&dir);
+        Some(dir.join("desktop-prefs.json"))
+    }
+
+    pub fn load_prefs(app: &AppHandle) -> DesktopPrefs {
+        let Some(p) = prefs_path(app) else {
+            return DesktopPrefs::default();
+        };
+        fs::read_to_string(p)
+            .ok()
+            .and_then(|s| serde_json::from_str::<DesktopPrefs>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_prefs(app: &AppHandle, prefs: &DesktopPrefs) {
+        if let Some(p) = prefs_path(app) {
+            if let Ok(json) = serde_json::to_string_pretty(prefs) {
+                let _ = fs::write(p, json);
+            }
+        }
+    }
+
+    pub fn show_main_window(app: &AppHandle) {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    }
+
+    pub fn set_widget_visible(app: &AppHandle, visible: bool) {
+        if let Some(win) = app.get_webview_window("widget") {
+            if visible {
+                let _ = win.show();
+                let _ = win.set_focus();
+            } else {
+                let _ = win.hide();
+            }
+        }
+    }
+
+    pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+        let prefs = load_prefs(app);
+        let show_main = MenuItem::with_id(app, "show_main", "显示主窗口", true, None::<&str>)?;
+        let toggle_widget =
+            MenuItem::with_id(app, "toggle_widget", "显示 / 隐藏桌面小组件", true, None::<&str>)?;
+        let startup_widget = CheckMenuItem::with_id(
+            app,
+            "startup_widget",
+            "启动时默认显示小组件",
+            true,
+            prefs.widget_show_on_startup,
+            None::<&str>,
+        )?;
+        let sep = PredefinedMenuItem::separator(app)?;
+        let quit_item = MenuItem::with_id(app, "quit", "退出 Project Desk", true, None::<&str>)?;
+
+        let menu = Menu::with_items(
+            app,
+            &[&show_main, &toggle_widget, &startup_widget, &sep, &quit_item],
+        )?;
+
+        let startup_handle = startup_widget.clone();
+        let mut builder = TrayIconBuilder::with_id("project-desk-tray")
+            .tooltip("Daily: Project Desk")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(move |app, event| match event.id.as_ref() {
+                "show_main" => show_main_window(app),
+                "toggle_widget" => {
+                    let cur = app
+                        .get_webview_window("widget")
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    set_widget_visible(app, !cur);
+                }
+                "startup_widget" => {
+                    let mut p = load_prefs(app);
+                    p.widget_show_on_startup = !p.widget_show_on_startup;
+                    save_prefs(app, &p);
+                    let _ = startup_handle.set_checked(p.widget_show_on_startup);
+                }
+                "quit" => {
+                    app.exit(0);
+                }
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main_window(tray.app_handle());
+                }
+            });
+
+        if let Some(icon) = app.default_window_icon() {
+            builder = builder.icon(icon.clone());
+        }
+
+        let _ = builder.build(app)?;
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn widget_get_state(app: AppHandle) -> WidgetState {
+        let prefs = load_prefs(&app);
+        let visible = app
+            .get_webview_window("widget")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        WidgetState {
+            supported: true,
+            visible,
+            show_on_startup: prefs.widget_show_on_startup,
+        }
+    }
+
+    #[tauri::command]
+    pub fn widget_toggle(app: AppHandle) -> WidgetState {
+        let cur = app
+            .get_webview_window("widget")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        set_widget_visible(&app, !cur);
+        widget_get_state(app)
+    }
+
+    #[tauri::command]
+    pub fn widget_set_startup(app: AppHandle, enabled: bool) -> WidgetState {
+        let mut prefs = load_prefs(&app);
+        prefs.widget_show_on_startup = enabled;
+        save_prefs(&app, &prefs);
+        widget_get_state(app)
+    }
 
     fn push_log(inner: &mut DaemonInner, line: String) {
         if inner.logs.len() >= MAX_LOG_LINES {
@@ -156,7 +311,6 @@ mod desktop_daemon {
         let script_path = resolve_script_path(&app)
             .ok_or_else(|| "未找到 local-daemon/index.js 资源文件".to_string())?;
 
-        // Stop previous instance if any
         {
             let mut inner = state.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mut old) = inner.child.take() {
@@ -240,7 +394,7 @@ mod desktop_daemon {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile_stub {
-    use super::DaemonStatus;
+    use super::{DaemonStatus, WidgetState};
 
     #[tauri::command]
     pub fn daemon_status() -> DaemonStatus {
@@ -265,6 +419,25 @@ mod mobile_stub {
     pub fn daemon_stop() -> DaemonStatus {
         daemon_status()
     }
+
+    #[tauri::command]
+    pub fn widget_get_state() -> WidgetState {
+        WidgetState {
+            supported: false,
+            visible: false,
+            show_on_startup: false,
+        }
+    }
+
+    #[tauri::command]
+    pub fn widget_toggle() -> WidgetState {
+        widget_get_state()
+    }
+
+    #[tauri::command]
+    pub fn widget_set_startup(_enabled: bool) -> WidgetState {
+        widget_get_state()
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -277,10 +450,19 @@ pub fn run() {
             .manage(daemon_state)
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_process::init())
+            .setup(|app| {
+                let prefs = desktop_daemon::load_prefs(app.handle());
+                desktop_daemon::set_widget_visible(app.handle(), prefs.widget_show_on_startup);
+                desktop_daemon::setup_tray(app.handle())?;
+                Ok(())
+            })
             .invoke_handler(tauri::generate_handler![
                 desktop_daemon::daemon_status,
                 desktop_daemon::daemon_start,
-                desktop_daemon::daemon_stop
+                desktop_daemon::daemon_stop,
+                desktop_daemon::widget_get_state,
+                desktop_daemon::widget_toggle,
+                desktop_daemon::widget_set_startup
             ])
             .build(tauri::generate_context!())
             .expect("error while building Daily: Project Desk")
@@ -299,7 +481,10 @@ pub fn run() {
             .invoke_handler(tauri::generate_handler![
                 mobile_stub::daemon_status,
                 mobile_stub::daemon_start,
-                mobile_stub::daemon_stop
+                mobile_stub::daemon_stop,
+                mobile_stub::widget_get_state,
+                mobile_stub::widget_toggle,
+                mobile_stub::widget_set_startup
             ])
             .run(tauri::generate_context!())
             .expect("error while running Daily: Project Desk");

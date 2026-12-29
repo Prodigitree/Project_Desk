@@ -317,6 +317,66 @@ export function App() {
       });
   };
 
+  const [widgetInfo, setWidgetInfo] = useState<{
+    supported: boolean;
+    visible: boolean;
+    show_on_startup: boolean;
+  } | null>(null);
+
+  const getTauriInvoke = () => {
+    if (typeof window === "undefined") return null;
+    const inv = (window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+      };
+    }).__TAURI_INTERNALS__?.invoke;
+    return typeof inv === "function" ? inv : null;
+  };
+
+  useEffect(() => {
+    const inv = getTauriInvoke();
+    if (!inv) return;
+    void inv<{ supported: boolean; visible: boolean; show_on_startup: boolean }>(
+      "widget_get_state"
+    )
+      .then((res) => setWidgetInfo(res))
+      .catch(() => {});
+  }, []);
+
+  const handleToggleDesktopWidget = async () => {
+    const inv = getTauriInvoke();
+    if (!inv) {
+      setWidgetMode(true);
+      return;
+    }
+    try {
+      const next = await inv<{
+        supported: boolean;
+        visible: boolean;
+        show_on_startup: boolean;
+      }>("widget_toggle");
+      setWidgetInfo(next);
+    } catch {
+      setWidgetMode(true);
+    }
+  };
+
+  const handleToggleWidgetStartup = async () => {
+    const inv = getTauriInvoke();
+    if (!inv || !widgetInfo) return;
+    try {
+      const next = await inv<{
+        supported: boolean;
+        visible: boolean;
+        show_on_startup: boolean;
+      }>("widget_set_startup", { enabled: !widgetInfo.show_on_startup });
+      setWidgetInfo(next);
+      showToast(next.show_on_startup ? "已设为启动时显示小组件" : "已设为启动时默认隐藏小组件");
+    } catch {
+      // ignore
+    }
+  };
+
   const handleToggleTheme = () => {
     const next: AppSettings = {
       ...settings,
@@ -437,7 +497,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.19</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.20</span>
             </div>
           </div>
           <button
@@ -500,13 +560,43 @@ export function App() {
 
       {/* Bottom utilities */}
       <div className="space-y-1 border-t border-slate-200/70 pt-3 dark:border-slate-800">
-        <button
-          onClick={() => setWidgetMode(true)}
-          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
-        >
-          <PanelRight className="h-4 w-4" />
-          桌面小组件
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => void handleToggleDesktopWidget()}
+            className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <PanelRight className="h-4 w-4 shrink-0" />
+              桌面小组件
+            </span>
+            {widgetInfo?.supported && (
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  widgetInfo.visible ? "bg-emerald-500" : "bg-slate-400/50"
+                }`}
+                title={widgetInfo.visible ? "显示中" : "已隐藏"}
+              />
+            )}
+          </button>
+          {widgetInfo?.supported && (
+            <button
+              type="button"
+              onClick={() => void handleToggleWidgetStartup()}
+              title={
+                widgetInfo.show_on_startup
+                  ? "启动时默认显示（点击改为隐藏）"
+                  : "启动时默认隐藏（点击改为显示）"
+              }
+              className={`shrink-0 rounded-lg px-1.5 py-1 text-[10px] font-medium transition ${
+                widgetInfo.show_on_startup
+                  ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                  : "text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-900"
+              }`}
+            >
+              {widgetInfo.show_on_startup ? "自启" : "隐藏"}
+            </button>
+          )}
+        </div>
         <button
           onClick={() => void refresh()}
           disabled={loading}
