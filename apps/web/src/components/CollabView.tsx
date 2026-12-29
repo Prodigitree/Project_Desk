@@ -1519,13 +1519,17 @@ export function CollabView({
                   <div
                     className={`flex-1 min-w-0 ${
                       !isHuman && hasTriage
-                        ? "flex flex-col xl:flex-row xl:items-start gap-4"
+                        ? "flex flex-col xl:flex-row xl:items-start gap-2.5"
                         : ""
                     }`}
                   >
                     <div
-                      className={`min-w-0 flex-1 ${
-                        isHuman ? "flex flex-col items-end" : "max-w-2xl"
+                      className={`min-w-0 ${
+                        isHuman
+                          ? "flex flex-1 flex-col items-end"
+                          : hasTriage
+                            ? "w-full max-w-lg xl:w-auto xl:min-w-0 xl:max-w-lg"
+                            : "flex-1 max-w-2xl"
                       }`}
                     >
                       {showMetaRow && (

@@ -453,11 +453,12 @@ export function CalendarView({
       </div>
 
       {/* Full-Width Continuous Vertical Scroll Calendar */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="scrollbar-thin h-[calc(100vh-11.2rem)] min-h-[560px] overflow-y-auto rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
-      >
+      <div className="relative">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="scrollbar-thin h-[calc(100vh-11.2rem)] min-h-[560px] overflow-y-auto rounded-2xl border border-desk-border bg-desk-surface shadow-sm"
+        >
         {/* Sticky Weekday Header */}
         <div
           data-cal-header="1"
@@ -574,15 +575,14 @@ export function CalendarView({
               </div>
             );
           })}
+          </div>
         </div>
-      </div>
 
-      {/* Floating Rounded Right Day Card (no backdrop blur) */}
-      {drawerOpen && (
-        <aside
-          style={{ marginTop: 0 }}
-          className="animate-desk-pop-in fixed right-5 top-5 bottom-5 z-40 flex w-[calc(100vw-2.5rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-desk-border bg-desk-surface/95 shadow-2xl backdrop-blur-xl"
-        >
+        {/* Floating Rounded Right Day Card (confined below weekday header inside scrollable area) */}
+        {drawerOpen && (
+          <aside
+            className="animate-desk-pop-in absolute right-3 top-[2.875rem] bottom-3 z-20 flex w-[calc(100%-1.5rem)] max-w-[380px] flex-col overflow-hidden rounded-2xl border border-desk-border bg-desk-surface/95 shadow-2xl backdrop-blur-xl"
+          >
             <div className="flex items-center justify-between border-b border-desk-border px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <CalendarDays className="h-4 w-4 text-sky-500" />
@@ -814,7 +814,8 @@ export function CalendarView({
               </section>
             </div>
           </aside>
-      )}
+        )}
+      </div>
     </div>
   );
 }

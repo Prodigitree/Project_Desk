@@ -468,6 +468,17 @@ export function ProjectsView({
             return (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupTab("all")}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                      effectiveGroupId === "all"
+                        ? "bg-desk-accent text-desk-accentFg shadow-sm"
+                        : "bg-desk-surface text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
+                    }`}
+                  >
+                    全部 ({projects.length})
+                  </button>
                   {groups.map((g) => {
                     const count = projects.filter((p) => p.group_id === g.id).length;
                     const active = effectiveGroupId === g.id;
@@ -493,17 +504,6 @@ export function ProjectsView({
                       </button>
                     );
                   })}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedGroupTab("all")}
-                    className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                      effectiveGroupId === "all"
-                        ? "bg-desk-accent text-desk-accentFg shadow-sm"
-                        : "bg-desk-surfaceMuted text-desk-muted ring-1 ring-desk-border hover:text-desk-ink"
-                    }`}
-                  >
-                    全部 ({projects.length})
-                  </button>
                 </div>
 
                 {visibleGroups.map((g) => {

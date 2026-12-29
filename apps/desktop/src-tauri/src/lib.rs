@@ -24,6 +24,14 @@ pub struct WidgetState {
     show_on_startup: bool,
 }
 
+#[derive(Serialize, Clone)]
+pub struct DesktopUpdateInfo {
+    available: bool,
+    current_version: String,
+    version: Option<String>,
+    body: Option<String>,
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop_daemon {
     use super::{DaemonStatus, DesktopPrefs, WidgetState};
@@ -390,11 +398,46 @@ mod desktop_daemon {
         }
         daemon_status(app, state)
     }
+
+    #[tauri::command]
+    pub async fn desktop_check_update(app: AppHandle) -> Result<super::DesktopUpdateInfo, String> {
+        use tauri_plugin_updater::UpdaterExt;
+        let current_version = app.package_info().version.to_string();
+        let updater = app.updater().map_err(|e| e.to_string())?;
+        match updater.check().await.map_err(|e| e.to_string())? {
+            Some(update) => Ok(super::DesktopUpdateInfo {
+                available: true,
+                current_version,
+                version: Some(update.version),
+                body: update.body,
+            }),
+            None => Ok(super::DesktopUpdateInfo {
+                available: false,
+                current_version,
+                version: None,
+                body: None,
+            }),
+        }
+    }
+
+    #[tauri::command]
+    pub async fn desktop_install_update(app: AppHandle) -> Result<(), String> {
+        use tauri_plugin_updater::UpdaterExt;
+        let updater = app.updater().map_err(|e| e.to_string())?;
+        let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+            return Ok(());
+        };
+        update
+            .download_and_install(|_chunk, _total| {}, || {})
+            .await
+            .map_err(|e| e.to_string())?;
+        app.restart();
+    }
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile_stub {
-    use super::{DaemonStatus, WidgetState};
+    use super::{DaemonStatus, DesktopUpdateInfo, WidgetState};
 
     #[tauri::command]
     pub fn daemon_status() -> DaemonStatus {
@@ -438,6 +481,16 @@ mod mobile_stub {
     pub fn widget_set_startup(_enabled: bool) -> WidgetState {
         widget_get_state()
     }
+
+    #[tauri::command]
+    pub fn desktop_check_update() -> Result<DesktopUpdateInfo, String> {
+        Err("移动端请通过 APK 链接更新".to_string())
+    }
+
+    #[tauri::command]
+    pub fn desktop_install_update() -> Result<(), String> {
+        Err("移动端请通过 APK 链接更新".to_string())
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -450,6 +503,7 @@ pub fn run() {
             .manage(daemon_state)
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_process::init())
+            .plugin(tauri_plugin_updater::Builder::new().build())
             .setup(|app| {
                 let prefs = desktop_daemon::load_prefs(app.handle());
                 desktop_daemon::set_widget_visible(app.handle(), prefs.widget_show_on_startup);
@@ -462,7 +516,9 @@ pub fn run() {
                 desktop_daemon::daemon_stop,
                 desktop_daemon::widget_get_state,
                 desktop_daemon::widget_toggle,
-                desktop_daemon::widget_set_startup
+                desktop_daemon::widget_set_startup,
+                desktop_daemon::desktop_check_update,
+                desktop_daemon::desktop_install_update
             ])
             .build(tauri::generate_context!())
             .expect("error while building Daily: Project Desk")
@@ -484,7 +540,9 @@ pub fn run() {
                 mobile_stub::daemon_stop,
                 mobile_stub::widget_get_state,
                 mobile_stub::widget_toggle,
-                mobile_stub::widget_set_startup
+                mobile_stub::widget_set_startup,
+                mobile_stub::desktop_check_update,
+                mobile_stub::desktop_install_update
             ])
             .run(tauri::generate_context!())
             .expect("error while running Daily: Project Desk");

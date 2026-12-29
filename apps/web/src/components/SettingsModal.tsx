@@ -43,7 +43,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.20";
+const CURRENT_VERSION = "0.25.21";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -376,9 +376,12 @@ export function SettingsModal({
   const [feishuMsg, setFeishuMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{
     checked: boolean;
+    available: boolean;
     version: string | null;
     downloadUrl: string | null;
-  }>({ checked: false, version: null, downloadUrl: null });
+    error?: string | null;
+  }>({ checked: false, available: false, version: null, downloadUrl: null, error: null });
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -888,15 +891,79 @@ export function SettingsModal({
   const handleCheckUpdate = async () => {
     setChecking(true);
     try {
+      const invoke = (
+        window as unknown as {
+          __TAURI_INTERNALS__?: {
+            invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+          };
+        }
+      ).__TAURI_INTERNALS__?.invoke;
+
+      if (typeof invoke === "function") {
+        try {
+          const res = await invoke<{
+            available: boolean;
+            current_version: string;
+            version: string | null;
+            body: string | null;
+          }>("desktop_check_update");
+          setUpdateInfo({
+            checked: true,
+            available: Boolean(res.available && res.version),
+            version: res.version,
+            downloadUrl: null,
+            error: null,
+          });
+          return;
+        } catch (err) {
+          // Fall back to API check below when on mobile or if updater endpoint fails
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes("移动端")) {
+            setUpdateInfo({
+              checked: true,
+              available: false,
+              version: null,
+              downloadUrl: null,
+              error: msg,
+            });
+            return;
+          }
+        }
+      }
+
       const api = createApiClient(draft);
       const info = await api.checkUpdates();
       setUpdateInfo({
         checked: true,
+        available: Boolean(info.version && info.version !== CURRENT_VERSION),
         version: info.version,
         downloadUrl: info.downloadUrl ?? info.directUrl,
+        error: null,
       });
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleInstallDesktopUpdate = async () => {
+    const invoke = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: {
+          invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+        };
+      }
+    ).__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke !== "function") return;
+    setInstallingUpdate(true);
+    try {
+      await invoke("desktop_install_update");
+    } catch (err) {
+      setUpdateInfo((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setInstallingUpdate(false);
     }
   };
 
@@ -3104,20 +3171,47 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={handleCheckUpdate}
-                  disabled={checking}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-desk-border bg-desk-surfaceMuted px-3.5 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-bg"
+                  disabled={checking || installingUpdate}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-desk-border bg-desk-surfaceMuted px-3.5 py-1.5 text-xs font-medium text-desk-ink hover:bg-desk-bg disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`}
                   />
                   检查更新
                 </button>
-                {updateInfo.checked && (
-                  <span className="text-xs text-desk-muted">
-                    {updateInfo.version
-                      ? `最新版本：v${updateInfo.version}`
-                      : "已是最新版本"}
+                {updateInfo.checked && updateInfo.error && (
+                  <span className="text-xs text-rose-500">
+                    检查失败：{updateInfo.error}
                   </span>
+                )}
+                {updateInfo.checked && !updateInfo.error && (
+                  <>
+                    <span className="text-xs text-desk-muted">
+                      {updateInfo.available && updateInfo.version
+                        ? `发现新版本：v${updateInfo.version}`
+                        : "已是最新版本"}
+                    </span>
+                    {updateInfo.available &&
+                      (updateInfo.downloadUrl ? (
+                        <a
+                          href={updateInfo.downloadUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-xl bg-desk-accent px-3 py-1.5 text-xs font-semibold text-desk-accentFg hover:opacity-90"
+                        >
+                          下载更新
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleInstallDesktopUpdate}
+                          disabled={installingUpdate}
+                          className="inline-flex items-center gap-1 rounded-xl bg-desk-accent px-3 py-1.5 text-xs font-semibold text-desk-accentFg hover:opacity-90 disabled:opacity-50"
+                        >
+                          {installingUpdate ? "正在下载并安装…" : "立即更新并重启"}
+                        </button>
+                      ))}
+                  </>
                 )}
               </div>
             </div>

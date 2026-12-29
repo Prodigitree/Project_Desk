@@ -118,6 +118,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           APK_PATH=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -n 1)
           if [ -z "$APK_PATH" ]; then
@@ -129,8 +133,18 @@ jobs:
           OUT_APK="Daily-Project-Desk-${GITHUB_REF_NAME}-android-arm64.apk"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$APK_PATH" "$ALIGNED_APK"
           KS="/tmp/project-desk-release.keystore"
-          keytool -genkeypair -v -keystore "$KS" -storepass android123 -alias projectdesk -keypass android123 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Project Desk,O=Prodigitree,C=CN"
-          "$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass pass:android123 --ks-key-alias projectdesk --key-pass pass:android123 --out "$OUT_APK" "$ALIGNED_APK"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
+            KS_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            KS_ALIAS="${ANDROID_KEY_ALIAS:-projectdesk}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
+          else
+            keytool -genkeypair -v -keystore "$KS" -storepass android123 -alias projectdesk -keypass android123 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Project Desk,O=Prodigitree,C=CN"
+            KS_PASS="android123"
+            KS_ALIAS="projectdesk"
+            KEY_PASS="android123"
+          fi
+          "$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass "pass:${KS_PASS}" --ks-key-alias "$KS_ALIAS" --key-pass "pass:${KEY_PASS}" --out "$OUT_APK" "$ALIGNED_APK"
           rm -f "$KS" "$ALIGNED_APK"
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || gh release create "${GITHUB_REF_NAME}" --title "Daily: Project Desk ${GITHUB_REF_NAME}" --notes "See repository commits for full changelog."
           gh release upload "${GITHUB_REF_NAME}" "$OUT_APK" --clobber

@@ -106,9 +106,29 @@ export function TaskTableView({
   const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const didInitCollapseRef = useRef(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [quickDrafts, setQuickDrafts] = useState<Record<string, string>>({});
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Default expand only level 1 & 2 on first load (collapse nodes that have both a parent and children)
+  useEffect(() => {
+    if (didInitCollapseRef.current || tasks.length === 0) return;
+    didInitCollapseRef.current = true;
+    const parentSet = new Set<string>();
+    for (const t of tasks) {
+      if (t.parent_id) parentSet.add(t.parent_id);
+    }
+    const initial: Record<string, boolean> = {};
+    for (const t of tasks) {
+      if (t.parent_id && parentSet.has(t.id)) {
+        initial[t.id] = true;
+      }
+    }
+    if (Object.keys(initial).length > 0) {
+      setCollapsedIds(initial);
+    }
+  }, [tasks]);
 
   useEffect(() => {
     if (!viewMenuOpen) return;
@@ -767,26 +787,20 @@ export function TaskTableView({
           </div>
 
           <div className="inline-flex items-center rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
-            {(
-              [
-                { id: "master_detail", label: "目录双栏" },
-                { id: "module_2col", label: "模块双列" },
-                { id: "list_1col", label: "完整清单" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setLayoutMode(opt.id)}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                  layoutMode === opt.id
-                    ? "bg-desk-surface text-desk-ink shadow-sm"
-                    : "text-desk-muted hover:text-desk-ink"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={expandAll}
+              className="rounded-lg px-2.5 py-1 font-medium text-desk-muted transition hover:bg-desk-surface hover:text-desk-ink"
+            >
+              展开
+            </button>
+            <button
+              type="button"
+              onClick={collapseAll}
+              className="rounded-lg px-2.5 py-1 font-medium text-desk-muted transition hover:bg-desk-surface hover:text-desk-ink"
+            >
+              折叠
+            </button>
           </div>
 
           <div className="inline-flex items-center rounded-xl border border-desk-border bg-desk-surfaceMuted p-0.5 text-xs">
@@ -880,27 +894,30 @@ export function TaskTableView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 border-t border-desk-border pt-2.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      expandAll();
-                      setViewMenuOpen(false);
-                    }}
-                    className="flex-1 rounded-lg border border-desk-border bg-desk-surfaceMuted/60 py-1 text-desk-ink hover:bg-desk-surfaceMuted"
-                  >
-                    全部展开
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      collapseAll();
-                      setViewMenuOpen(false);
-                    }}
-                    className="flex-1 rounded-lg border border-desk-border bg-desk-surfaceMuted/60 py-1 text-desk-ink hover:bg-desk-surfaceMuted"
-                  >
-                    全部折叠
-                  </button>
+                <div className="space-y-1 border-t border-desk-border pt-2.5">
+                  <div className="text-[11px] font-semibold text-desk-muted">布局</div>
+                  <div className="grid grid-cols-3 gap-1 text-xs">
+                    {(
+                      [
+                        { id: "master_detail", label: "双栏" },
+                        { id: "module_2col", label: "双列" },
+                        { id: "list_1col", label: "清单" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLayoutMode(opt.id)}
+                        className={`rounded-lg px-2 py-1 text-center transition ${
+                          layoutMode === opt.id
+                            ? "bg-desk-accent text-desk-accentFg font-semibold"
+                            : "bg-desk-surfaceMuted/60 text-desk-muted hover:text-desk-ink"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
