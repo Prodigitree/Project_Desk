@@ -74,4 +74,19 @@ describe("Merged & nested chat parser", () => {
     assert.match(parsed.flat_transcript, /\[嵌套第2层\] 王强/);
     assert.match(parsed.flat_transcript, /请先接入微信和飞书协议/);
   });
+
+  it("keeps multi-line messages grouped under the same sender instead of splitting line-by-line", () => {
+    const parsed = parseMergedChat({
+      raw_text:
+        "张三 2026-12-28 14:20\n第一行说明\n1. 要点一\n2. 要点二\nhttps://example.com\n\n李四: 收到，按这个改\n补充一句",
+    });
+
+    assert.equal(parsed.message_count, 2);
+    assert.deepEqual(parsed.participants, ["张三", "李四"]);
+    assert.equal(parsed.nodes[0].sender, "张三");
+    assert.equal(parsed.nodes[0].timestamp, "2026-12-28 14:20");
+    assert.match(parsed.nodes[0].content, /第一行说明\n1\. 要点一\n2\. 要点二\nhttps:\/\/example\.com/);
+    assert.equal(parsed.nodes[1].sender, "李四");
+    assert.match(parsed.nodes[1].content, /收到，按这个改\n补充一句/);
+  });
 });

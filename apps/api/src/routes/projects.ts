@@ -246,6 +246,58 @@ projectsRouter.post("/:id/decisions", async (c) => {
 
 export const decisionsRouter = new Hono<{ Bindings: Env }>();
 
+decisionsRouter.patch("/:id", async (c) => {
+  const id = c.req.param("id");
+  const before = (await c.env.DB.prepare(`SELECT * FROM project_decisions WHERE id = ?`)
+    .bind(id)
+    .first()) as Record<string, unknown> | null;
+  if (!before) {
+    return c.json({ error: "Decision not found" }, 404);
+  }
+  const body = (await c.req.json().catch(() => ({}))) as {
+    title?: string;
+    decision?: string;
+    rationale?: string;
+    actor?: string;
+  };
+  const nextTitle =
+    typeof body.title === "string" && body.title.trim()
+      ? body.title.trim()
+      : String(before.title);
+  const nextDecision =
+    typeof body.decision === "string" && body.decision.trim()
+      ? body.decision.trim()
+      : String(before.decision);
+  const nextRationale =
+    typeof body.rationale === "string"
+      ? body.rationale.trim()
+      : String(before.rationale ?? "");
+  const actor = body.actor ?? "human";
+  await c.env.DB.prepare(
+    `UPDATE project_decisions SET title = ?, decision = ?, rationale = ? WHERE id = ?`
+  )
+    .bind(nextTitle, nextDecision, nextRationale, id)
+    .run();
+  const updated = await c.env.DB.prepare(`SELECT * FROM project_decisions WHERE id = ?`)
+    .bind(id)
+    .first();
+  const project = (await c.env.DB.prepare(`SELECT group_id FROM projects WHERE id = ?`)
+    .bind(before.project_id)
+    .first()) as Record<string, unknown> | null;
+  await writeDualLog(c.env.DB, {
+    entityType: "decision",
+    entityId: id,
+    groupId: project ? String(project.group_id) : null,
+    projectId: String(before.project_id),
+    actor,
+    action: "decision.update",
+    summary: `更新决策：${nextTitle}`,
+    before,
+    after: updated,
+  });
+  return c.json({ decision: updated });
+});
+
 decisionsRouter.delete("/:id", async (c) => {
   const id = c.req.param("id");
   const actor = c.req.query("actor") ?? "human";

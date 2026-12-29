@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Pencil,
   Plus,
   RotateCcw,
   Trash2,
@@ -37,6 +38,16 @@ interface CalendarViewProps {
     remind_at?: string | null;
     notes: string;
   }) => Promise<void>;
+  onUpdateEvent: (
+    id: string,
+    input: {
+      title?: string;
+      event_type?: EventType;
+      start_at?: string;
+      remind_at?: string | null;
+      notes?: string;
+    }
+  ) => Promise<void>;
   onDeleteEvent: (id: string) => Promise<void>;
 }
 
@@ -135,6 +146,7 @@ export function CalendarView({
   onSetOverride,
   onClearOverride,
   onCreateEvent,
+  onUpdateEvent,
   onDeleteEvent,
 }: CalendarViewProps) {
   const todayStr = todayYmdInTz(settings.timeZone);
@@ -204,6 +216,11 @@ export function CalendarView({
   const [evTime, setEvTime] = useState("10:00");
   const [evRemindOffset, setEvRemindOffset] = useState("none");
   const [evNotes, setEvNotes] = useState("");
+  const [editingEvId, setEditingEvId] = useState<string | null>(null);
+  const [editEvTitle, setEditEvTitle] = useState("");
+  const [editEvType, setEditEvType] = useState<EventType>("meeting");
+  const [editEvTime, setEditEvTime] = useState("10:00");
+  const [editEvNotes, setEditEvNotes] = useState("");
 
   const fetchAndMergeRange = useCallback(
     async (start: string, end: string, force = false) => {
@@ -692,44 +709,131 @@ export function CalendarView({
                     {selectedDayEvents.map((ev) => (
                       <div
                         key={ev.id}
-                        className="flex items-start justify-between gap-2 rounded-xl border border-desk-border bg-desk-surfaceMuted/40 p-3 text-xs"
+                        className="rounded-xl border border-desk-border bg-desk-surfaceMuted/40 p-3 text-xs"
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                                EVENT_PILL_CLASS[ev.event_type] ?? EVENT_PILL_CLASS.other
-                              }`}
-                            >
-                              {EVENT_TYPE_LABELS[ev.event_type]}
-                            </span>
-                            <span className="font-semibold text-desk-ink">{ev.title}</span>
+                        {editingEvId === ev.id ? (
+                          <div className="space-y-2">
+                            <input
+                              value={editEvTitle}
+                              onChange={(e) => setEditEvTitle(e.target.value)}
+                              placeholder="日程标题…"
+                              className="w-full rounded-xl border border-desk-border bg-desk-surface px-2.5 py-1.5 text-xs text-desk-ink outline-none focus:border-sky-500"
+                            />
+                            <div className="grid grid-cols-2 gap-2">
+                              <RoundedSelect
+                                value={editEvType}
+                                onChange={(v) => setEditEvType(v as EventType)}
+                                options={[
+                                  { value: "meeting", label: "会议" },
+                                  { value: "exam", label: "考试" },
+                                  { value: "milestone", label: "节点" },
+                                  { value: "other", label: "日程" },
+                                ]}
+                              />
+                              <input
+                                type="time"
+                                value={editEvTime}
+                                onChange={(e) => setEditEvTime(e.target.value)}
+                                className="rounded-xl border border-desk-border bg-desk-surface px-2 py-1.5 text-xs text-desk-ink outline-none focus:border-sky-500"
+                              />
+                            </div>
+                            <input
+                              value={editEvNotes}
+                              onChange={(e) => setEditEvNotes(e.target.value)}
+                              placeholder="补充备注（可选）"
+                              className="w-full rounded-xl border border-desk-border bg-desk-surface px-2.5 py-1.5 text-xs text-desk-ink outline-none focus:border-sky-500"
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingEvId(null)}
+                                className="text-[11px] text-desk-muted"
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                disabled={offline || !editEvTitle.trim()}
+                                onClick={async () => {
+                                  const startIso = dateTimeLocalInTzToIso(
+                                    `${selectedDate}T${editEvTime}`,
+                                    settings.timeZone
+                                  );
+                                  if (!startIso) return;
+                                  await onUpdateEvent(ev.id, {
+                                    title: editEvTitle.trim(),
+                                    event_type: editEvType,
+                                    start_at: startIso,
+                                    notes: editEvNotes.trim(),
+                                  });
+                                  setEditingEvId(null);
+                                  await refreshSelectedDayRange(selectedDate);
+                                }}
+                                className="rounded-lg bg-desk-accent px-2.5 py-1 text-[11px] font-semibold text-desk-accentFg disabled:opacity-50"
+                              >
+                                保存
+                              </button>
+                            </div>
                           </div>
-                          <div className="inline-flex items-center gap-1 text-[11px] text-desk-muted">
-                            <Clock className="h-3 w-3" />
-                            {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")}
+                        ) : (
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                                    EVENT_PILL_CLASS[ev.event_type] ?? EVENT_PILL_CLASS.other
+                                  }`}
+                                >
+                                  {EVENT_TYPE_LABELS[ev.event_type]}
+                                </span>
+                                <span className="font-semibold text-desk-ink">{ev.title}</span>
+                              </div>
+                              <div className="inline-flex items-center gap-1 text-[11px] text-desk-muted">
+                                <Clock className="h-3 w-3" />
+                                {formatDateTimeInTz(ev.start_at, settings.timeZone, "time")}
+                              </div>
+                              {ev.notes && (
+                                <p className="text-[11px] leading-relaxed text-desk-muted">
+                                  {ev.notes}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={offline}
+                                onClick={() => {
+                                  setEditingEvId(ev.id);
+                                  setEditEvTitle(ev.title);
+                                  setEditEvType(ev.event_type);
+                                  setEditEvTime(
+                                    formatDateTimeInTz(ev.start_at, settings.timeZone, "time")
+                                  );
+                                  setEditEvNotes(ev.notes ?? "");
+                                }}
+                                className="rounded-lg p-1 text-desk-muted hover:bg-desk-surface hover:text-desk-ink"
+                                title="编辑日程"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                disabled={offline}
+                                onClick={async () => {
+                                  await onDeleteEvent(ev.id);
+                                  setEventMap((prev) => {
+                                    const next = new Map(prev);
+                                    next.delete(ev.id);
+                                    return next;
+                                  });
+                                }}
+                                className="rounded-lg p-1 text-desk-muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
+                                title="删除"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          {ev.notes && (
-                            <p className="text-[11px] leading-relaxed text-desk-muted">
-                              {ev.notes}
-                            </p>
-                          )}
-                        </div>
-                        <button
-                          disabled={offline}
-                          onClick={async () => {
-                            await onDeleteEvent(ev.id);
-                            setEventMap((prev) => {
-                              const next = new Map(prev);
-                              next.delete(ev.id);
-                              return next;
-                            });
-                          }}
-                          className="rounded-lg p-1 text-desk-muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
-                          title="删除"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        )}
                       </div>
                     ))}
                   </div>

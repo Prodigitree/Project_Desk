@@ -88,6 +88,22 @@ interface TreeRow {
   descDone: number;
 }
 
+const TASK_VIEW_PREFS_KEY = "project_desk_task_view_prefs_v1";
+
+function loadTaskViewPrefs(): {
+  groupBy?: GroupBy;
+  sortBy?: SortBy;
+  statusFilter?: StatusFilter;
+  layoutMode?: LayoutMode;
+} {
+  try {
+    const raw = localStorage.getItem(TASK_VIEW_PREFS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function TaskTableView({
   groups,
   projects,
@@ -98,10 +114,26 @@ export function TaskTableView({
   onUpdateTask,
   onCreateTask,
 }: TaskTableViewProps) {
-  const [groupBy, setGroupBy] = useState<GroupBy>("project");
-  const [sortBy, setSortBy] = useState<SortBy>("order");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("master_detail");
+  const initialPrefs = useMemo(() => loadTaskViewPrefs(), []);
+  const [groupBy, setGroupBy] = useState<GroupBy>(initialPrefs.groupBy ?? "project");
+  const [sortBy, setSortBy] = useState<SortBy>(initialPrefs.sortBy ?? "order");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    initialPrefs.statusFilter ?? "open"
+  );
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(
+    initialPrefs.layoutMode ?? "master_detail"
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        TASK_VIEW_PREFS_KEY,
+        JSON.stringify({ groupBy, sortBy, statusFilter, layoutMode })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [groupBy, sortBy, statusFilter, layoutMode]);
   const [activeNavKey, setActiveNavKey] = useState<string>("smart:all");
   const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
   const [query, setQuery] = useState("");

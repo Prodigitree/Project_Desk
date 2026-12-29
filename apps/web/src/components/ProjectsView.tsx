@@ -25,6 +25,11 @@ interface ProjectsViewProps {
   memories: Memory[];
   offline: boolean;
   onCreateGroup: (input: { name: string; description: string; color: string }) => Promise<void>;
+  onUpdateGroup: (
+    id: string,
+    input: { name?: string; description?: string; color?: string; sort_order?: number }
+  ) => Promise<void>;
+  onDeleteGroup: (id: string) => Promise<void>;
   onCreateProject: (input: {
     group_id: string;
     name: string;
@@ -34,16 +39,24 @@ interface ProjectsViewProps {
   onUpdateProject: (
     id: string,
     input: {
+      group_id?: string;
       name?: string;
       status?: ProjectStatus;
       brief?: string;
       repo_url?: string | null;
+      workspace_path?: string | null;
     }
   ) => Promise<void>;
+  onDeleteProject: (id: string) => Promise<void>;
   onAddDecision: (
     projectId: string,
     input: { title: string; decision: string; rationale: string }
   ) => Promise<void>;
+  onUpdateDecision: (
+    id: string,
+    input: { title?: string; decision?: string; rationale?: string }
+  ) => Promise<void>;
+  onDeleteDecision: (id: string) => Promise<void>;
   onCreateMemory: (input: {
     scope: MemoryScope;
     category: MemoryCategory;
@@ -166,9 +179,14 @@ export function ProjectsView({
   memories,
   offline,
   onCreateGroup,
+  onUpdateGroup,
+  onDeleteGroup,
   onCreateProject,
   onUpdateProject,
+  onDeleteProject,
   onAddDecision,
+  onUpdateDecision,
+  onDeleteDecision,
   onCreateMemory,
   onUpdateMemory,
   onDeleteMemory,
@@ -189,15 +207,28 @@ export function ProjectsView({
   const [projRepo, setProjRepo] = useState("");
 
   const [editingProjId, setEditingProjId] = useState<string | null>(null);
+  const [editProjGroupId, setEditProjGroupId] = useState("");
   const [editProjName, setEditProjName] = useState("");
   const [editProjStatus, setEditProjStatus] = useState<ProjectStatus>("active");
   const [editProjBrief, setEditProjBrief] = useState("");
   const [editProjRepo, setEditProjRepo] = useState("");
+  const [editProjWorkspace, setEditProjWorkspace] = useState("");
+
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editGroupName, setEditGroupName] = useState("");
+  const [editGroupDesc, setEditGroupDesc] = useState("");
+  const [editGroupColor, setEditGroupColor] = useState(COLORS[0]);
+  const [editGroupSort, setEditGroupSort] = useState("0");
 
   const [decisionProjId, setDecisionProjId] = useState<string | null>(null);
   const [decTitle, setDecTitle] = useState("");
   const [decValue, setDecValue] = useState("");
   const [decRationale, setDecRationale] = useState("");
+
+  const [editingDecId, setEditingDecId] = useState<string | null>(null);
+  const [editDecTitle, setEditDecTitle] = useState("");
+  const [editDecValue, setEditDecValue] = useState("");
+  const [editDecRationale, setEditDecRationale] = useState("");
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -522,6 +553,41 @@ export function ProjectsView({
                     )}
                   </div>
                   <div className="flex items-center gap-2">
+                    {!offline && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingGroupId === g.id) {
+                              setEditingGroupId(null);
+                            } else {
+                              setEditingGroupId(g.id);
+                              setEditGroupName(g.name);
+                              setEditGroupDesc(g.description ?? "");
+                              setEditGroupColor(g.color || COLORS[0]);
+                              setEditGroupSort(String(g.sort_order ?? 0));
+                            }
+                          }}
+                          title="编辑项目组"
+                          className="rounded-lg p-1.5 text-desk-muted hover:bg-desk-surface hover:text-desk-ink"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`确定删除项目组「${g.name}」吗？（组内项目会受影响）`)) {
+                              void onDeleteGroup(g.id);
+                              if (selectedGroupTab === g.id) setSelectedGroupTab("all");
+                            }
+                          }}
+                          title="删除项目组"
+                          className="rounded-lg p-1.5 text-desk-muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleCopy(`g:${g.id}`, undefined, g.id)}
@@ -545,6 +611,73 @@ export function ProjectsView({
                     </button>
                   </div>
                 </div>
+
+                {editingGroupId === g.id && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!editGroupName.trim()) return;
+                      await onUpdateGroup(g.id, {
+                        name: editGroupName.trim(),
+                        description: editGroupDesc.trim(),
+                        color: editGroupColor,
+                        sort_order: Number(editGroupSort) || 0,
+                      });
+                      setEditingGroupId(null);
+                    }}
+                    className="grid gap-3 rounded-2xl border border-desk-border bg-desk-surface p-4 shadow-sm sm:grid-cols-5"
+                  >
+                    <input
+                      value={editGroupName}
+                      onChange={(e) => setEditGroupName(e.target.value)}
+                      placeholder="项目组名称"
+                      className={INPUT_CLS}
+                    />
+                    <input
+                      value={editGroupDesc}
+                      onChange={(e) => setEditGroupDesc(e.target.value)}
+                      placeholder="描述（可选）"
+                      className={INPUT_CLS}
+                    />
+                    <input
+                      type="number"
+                      value={editGroupSort}
+                      onChange={(e) => setEditGroupSort(e.target.value)}
+                      placeholder="排序"
+                      className={INPUT_CLS}
+                    />
+                    <div className="flex items-center gap-2">
+                      {COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setEditGroupColor(c)}
+                          className={`h-6 w-6 rounded-full transition ${
+                            editGroupColor === c
+                              ? "ring-2 ring-desk-ink ring-offset-2 ring-offset-desk-surface"
+                              : ""
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingGroupId(null)}
+                        className="rounded-xl px-3 py-1.5 text-xs text-desk-muted hover:bg-desk-surfaceMuted"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-desk-accent px-4 py-1.5 text-xs font-semibold text-desk-accentFg hover:opacity-90"
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {newProjectGroupId === g.id && (
                   <form
@@ -646,10 +779,12 @@ export function ProjectsView({
                                   setEditingProjId(null);
                                 } else {
                                   setEditingProjId(p.id);
+                                  setEditProjGroupId(p.group_id);
                                   setEditProjName(p.name);
                                   setEditProjStatus(p.status);
                                   setEditProjBrief(p.brief);
                                   setEditProjRepo(p.repo_url ?? "");
+                                  setEditProjWorkspace(p.workspace_path ?? "");
                                 }
                               }}
                               title="编辑项目简报 / 状态"
@@ -679,10 +814,12 @@ export function ProjectsView({
                             e.preventDefault();
                             if (!editProjName.trim()) return;
                             await onUpdateProject(p.id, {
+                              group_id: editProjGroupId || p.group_id,
                               name: editProjName.trim(),
                               status: editProjStatus,
                               brief: editProjBrief.trim(),
                               repo_url: editProjRepo.trim() || null,
+                              workspace_path: editProjWorkspace.trim() || null,
                             });
                             setEditingProjId(null);
                           }}
@@ -694,6 +831,14 @@ export function ProjectsView({
                               onChange={(e) => setEditProjName(e.target.value)}
                               placeholder="项目名称"
                               className={`min-w-[140px] flex-1 ${INPUT_CLS}`}
+                            />
+                            <RoundedSelect
+                              value={editProjGroupId}
+                              onChange={setEditProjGroupId}
+                              options={groups.map((grp) => ({
+                                value: grp.id,
+                                label: grp.name,
+                              }))}
                             />
                             <RoundedSelect
                               value={editProjStatus}
@@ -709,8 +854,14 @@ export function ProjectsView({
                           <input
                             value={editProjRepo}
                             onChange={(e) => setEditProjRepo(e.target.value)}
-                            placeholder="仓库 URL"
+                            placeholder="仓库 URL（可选）"
                             className={`w-full ${INPUT_CLS}`}
+                          />
+                          <input
+                            value={editProjWorkspace}
+                            onChange={(e) => setEditProjWorkspace(e.target.value)}
+                            placeholder="本地工作目录 workspace_path（可选，供本地 CLI 监听使用）"
+                            className={`w-full font-mono ${INPUT_CLS}`}
                           />
                           <textarea
                             value={editProjBrief}
@@ -719,20 +870,35 @@ export function ProjectsView({
                             placeholder="项目简报..."
                             className={`w-full ${INPUT_CLS}`}
                           />
-                          <div className="flex justify-end gap-2">
+                          <div className="flex items-center justify-between gap-2">
                             <button
                               type="button"
-                              onClick={() => setEditingProjId(null)}
-                              className="px-2.5 py-1 text-[11px] text-desk-muted"
+                              onClick={() => {
+                                if (window.confirm(`确定删除项目「${p.name}」吗？`)) {
+                                  void onDeleteProject(p.id);
+                                  setEditingProjId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
                             >
-                              取消
+                              <Trash2 className="h-3 w-3" />
+                              删除项目
                             </button>
-                            <button
-                              type="submit"
-                              className="rounded-lg bg-desk-accent px-3 py-1 text-[11px] font-semibold text-desk-accentFg hover:opacity-90"
-                            >
-                              保存项目
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingProjId(null)}
+                                className="px-2.5 py-1 text-[11px] text-desk-muted"
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="submit"
+                                className="rounded-lg bg-desk-accent px-3 py-1 text-[11px] font-semibold text-desk-accentFg hover:opacity-90"
+                              >
+                                保存项目
+                              </button>
+                            </div>
                           </div>
                         </form>
                       ) : (
@@ -816,12 +982,91 @@ export function ProjectsView({
                           {p.decisions.map((d) => (
                             <li
                               key={d.id}
-                              className="space-y-1 rounded-xl border border-desk-border/60 bg-desk-surfaceMuted/50 px-3.5 py-2.5 text-xs leading-relaxed"
+                              className="group space-y-1 rounded-xl border border-desk-border/60 bg-desk-surfaceMuted/50 px-3.5 py-2.5 text-xs leading-relaxed"
                             >
-                              <div className="font-semibold text-desk-ink">{d.title}</div>
-                              <div className="text-desk-ink/85">{d.decision}</div>
-                              {d.rationale && (
-                                <div className="text-[11px] text-desk-muted">{d.rationale}</div>
+                              {editingDecId === d.id ? (
+                                <form
+                                  onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    if (!editDecTitle.trim() || !editDecValue.trim()) return;
+                                    await onUpdateDecision(d.id, {
+                                      title: editDecTitle.trim(),
+                                      decision: editDecValue.trim(),
+                                      rationale: editDecRationale.trim(),
+                                    });
+                                    setEditingDecId(null);
+                                  }}
+                                  className="space-y-1.5"
+                                >
+                                  <input
+                                    value={editDecTitle}
+                                    onChange={(e) => setEditDecTitle(e.target.value)}
+                                    placeholder="决策主题"
+                                    className={`w-full ${INPUT_CLS}`}
+                                  />
+                                  <input
+                                    value={editDecValue}
+                                    onChange={(e) => setEditDecValue(e.target.value)}
+                                    placeholder="拍板结论"
+                                    className={`w-full ${INPUT_CLS}`}
+                                  />
+                                  <input
+                                    value={editDecRationale}
+                                    onChange={(e) => setEditDecRationale(e.target.value)}
+                                    placeholder="简要原因（可选）"
+                                    className={`w-full ${INPUT_CLS}`}
+                                  />
+                                  <div className="flex justify-end gap-2 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingDecId(null)}
+                                      className="text-[11px] text-desk-muted"
+                                    >
+                                      取消
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      className="rounded-lg bg-desk-accent px-2.5 py-1 text-[11px] font-semibold text-desk-accentFg"
+                                    >
+                                      保存
+                                    </button>
+                                  </div>
+                                </form>
+                              ) : (
+                                <>
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="font-semibold text-desk-ink">{d.title}</div>
+                                    {!offline && (
+                                      <div className="flex shrink-0 items-center gap-0.5 opacity-60 transition group-hover:opacity-100">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingDecId(d.id);
+                                            setEditDecTitle(d.title);
+                                            setEditDecValue(d.decision);
+                                            setEditDecRationale(d.rationale ?? "");
+                                          }}
+                                          title="编辑决策"
+                                          className="rounded p-1 text-desk-muted hover:bg-desk-surface hover:text-desk-ink"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void onDeleteDecision(d.id)}
+                                          title="删除决策"
+                                          className="rounded p-1 text-desk-muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="text-desk-ink/85">{d.decision}</div>
+                                  {d.rationale && (
+                                    <div className="text-[11px] text-desk-muted">{d.rationale}</div>
+                                  )}
+                                </>
                               )}
                             </li>
                           ))}

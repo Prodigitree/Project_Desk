@@ -519,7 +519,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.23</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.24</span>
             </div>
           </div>
           <button
@@ -846,6 +846,16 @@ export function App() {
               await refresh();
               showToast("已创建项目组");
             }}
+            onUpdateGroup={async (id, input) => {
+              await api.updateGroup(id, input);
+              await refresh();
+              showToast("已更新项目组");
+            }}
+            onDeleteGroup={async (id) => {
+              await api.deleteGroup(id);
+              await refresh();
+              showToast("已删除项目组");
+            }}
             onCreateProject={async (input) => {
               await api.createProject(input);
               await refresh();
@@ -854,20 +864,37 @@ export function App() {
             onUpdateProject={async (
               id: string,
               input: {
+                group_id?: string;
                 name?: string;
                 status?: ProjectStatus;
                 brief?: string;
                 repo_url?: string | null;
+                workspace_path?: string | null;
               }
             ) => {
               await api.updateProject(id, input);
               await refresh();
               showToast("已更新项目");
             }}
+            onDeleteProject={async (id) => {
+              await api.deleteProject(id);
+              await refresh();
+              showToast("已删除项目");
+            }}
             onAddDecision={async (pid, input) => {
               await api.addDecision(pid, input);
               await refresh();
               showToast("已记录决策");
+            }}
+            onUpdateDecision={async (id, input) => {
+              await api.updateDecision(id, input);
+              await refresh();
+              showToast("已更新决策");
+            }}
+            onDeleteDecision={async (id) => {
+              await api.deleteDecision(id);
+              await refresh();
+              showToast("已删除决策");
             }}
             onCreateMemory={async (input: {
               scope: MemoryScope;
@@ -931,6 +958,11 @@ export function App() {
               await api.createEvent(input);
               await refresh();
               showToast("已新增日程");
+            }}
+            onUpdateEvent={async (id, input) => {
+              await api.updateEvent(id, input);
+              await refresh();
+              showToast("已更新日程");
             }}
             onDeleteEvent={async (id: string) => {
               await api.deleteEvent(id);

@@ -1,6 +1,6 @@
 {
   "name": "@project-desk/shared",
-  "version": "0.25.23",
+  "version": "0.25.24",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

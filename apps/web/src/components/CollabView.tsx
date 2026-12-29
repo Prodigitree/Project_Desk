@@ -255,20 +255,109 @@ function flattenChatNodesToText(
     .join("\n");
 }
 
+const INLINE_IMG_TOKEN_RE = /\[(?:图片|image)(?:\s*#?(\d+))?\]/gi;
+
+function findUsedImageIndices(
+  nodes: Array<Record<string, unknown>>,
+  totalImages: number
+): Set<number> {
+  const used = new Set<number>();
+  if (totalImages <= 0) return used;
+  let cursor = 0;
+  const walk = (list: Array<Record<string, unknown>>) => {
+    for (const node of list) {
+      const { content, children } = normalizeChatNode(node);
+      INLINE_IMG_TOKEN_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = INLINE_IMG_TOKEN_RE.exec(content)) !== null) {
+        const idx = m[1] ? Number(m[1]) - 1 : cursor++;
+        if (idx >= 0 && idx < totalImages) used.add(idx);
+      }
+      if (children.length > 0) walk(children);
+    }
+  };
+  walk(nodes);
+  return used;
+}
+
 function MergedChatCard({
   title,
   nodes,
   defaultExpanded,
+  imageAttachments = [],
+  settings,
+  onPreviewImage,
 }: {
   title?: string;
   nodes: Array<Record<string, unknown>>;
   defaultExpanded?: boolean;
+  imageAttachments?: CollabAttachment[];
+  settings?: AppSettings;
+  onPreviewImage?: (url: string) => void;
 }) {
   const [expanded, setExpanded] = useState(() =>
     typeof defaultExpanded === "boolean" ? defaultExpanded : nodes.length <= 8
   );
   const [copied, setCopied] = useState(false);
   const preview = nodes.slice(0, 3);
+
+  let imageCursor = 0;
+  const renderContentWithImages = (text: string) => {
+    if (!text) return "（空内容）";
+    if (!imageAttachments.length || !settings) return text;
+    INLINE_IMG_TOKEN_RE.lastIndex = 0;
+    const parts: Array<string | { imgUrl: string; alt: string; key: string }> = [];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = INLINE_IMG_TOKEN_RE.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parts.push(text.slice(lastIndex, match.index));
+      }
+      const targetIdx = match[1] ? Number(match[1]) - 1 : imageCursor++;
+      const att =
+        targetIdx >= 0 && targetIdx < imageAttachments.length
+          ? imageAttachments[targetIdx]
+          : undefined;
+      const resolvedUrl = att ? resolveMediaUrl(att.url, settings) : null;
+      if (resolvedUrl) {
+        parts.push({
+          imgUrl: resolvedUrl,
+          alt: att?.name || `图片 ${targetIdx + 1}`,
+          key: `img-${match.index}-${targetIdx}`,
+        });
+      } else {
+        parts.push(match[0]);
+      }
+      lastIndex = match.index + match[0].length;
+    }
+    if (parts.length === 0) return text;
+    if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+    return (
+      <div className="space-y-1.5">
+        {parts.map((p, i) =>
+          typeof p === "string" ? (
+            <span key={`t-${i}`} className="whitespace-pre-wrap break-words">
+              {p}
+            </span>
+          ) : (
+            <button
+              key={p.key}
+              type="button"
+              onClick={() => onPreviewImage?.(p.imgUrl)}
+              className="block rounded-lg overflow-hidden border border-desk-border hover:opacity-90"
+            >
+              <img
+                src={p.imgUrl}
+                alt={p.alt}
+                className="max-h-56 w-auto object-contain bg-desk-surface"
+                loading="lazy"
+              />
+            </button>
+          )
+        )}
+      </div>
+    );
+  };
 
   const renderNode = (node: Record<string, unknown>, idx: number, depth = 0) => {
     const { sender, ts, content, children } = normalizeChatNode(node);
@@ -286,7 +375,7 @@ function MergedChatCard({
           {ts && <span className="tabular-nums">{ts}</span>}
         </div>
         <div className="text-xs leading-relaxed text-desk-ink/95 whitespace-pre-wrap break-words">
-          {content || "（空内容）"}
+          {renderContentWithImages(content)}
         </div>
         {children.map((ch, i) => renderNode(ch, i, depth + 1))}
       </div>
@@ -1854,25 +1943,45 @@ export function CollabView({
                 </div>
               )}
 
-              {inspectedMsg.metadata?.attachments &&
-                inspectedMsg.metadata.attachments.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[0.75rem] font-semibold text-desk-ink">附件</div>
-                    <AttachmentStrip
-                      attachments={inspectedMsg.metadata.attachments as CollabAttachment[]}
-                      settings={settings}
-                      onPreviewImage={(url) => setLightboxUrl(url)}
-                    />
-                  </div>
-                )}
+              {(() => {
+                const allAtts = (inspectedMsg.metadata?.attachments ?? []) as CollabAttachment[];
+                const imgAtts = allAtts.filter((a) => a.kind === "image");
+                const otherAtts = allAtts.filter((a) => a.kind !== "image");
+                const usedImgIdx =
+                  hasMergedChat && mergedNodes
+                    ? findUsedImageIndices(mergedNodes, imgAtts.length)
+                    : new Set<number>();
+                const remainingAtts = hasMergedChat
+                  ? [...otherAtts, ...imgAtts.filter((_, i) => !usedImgIdx.has(i))]
+                  : allAtts;
+                return (
+                  <>
+                    {remainingAtts.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[0.75rem] font-semibold text-desk-ink">
+                          {hasMergedChat ? "其他附件" : "附件"}
+                        </div>
+                        <AttachmentStrip
+                          attachments={remainingAtts}
+                          settings={settings}
+                          onPreviewImage={(url) => setLightboxUrl(url)}
+                        />
+                      </div>
+                    )}
 
-              {hasMergedChat && mergedNodes && (
-                <MergedChatCard
-                  title={inspectedMsg.metadata?.merged_chat?.title}
-                  nodes={mergedNodes}
-                  defaultExpanded={true}
-                />
-              )}
+                    {hasMergedChat && mergedNodes && (
+                      <MergedChatCard
+                        title={inspectedMsg.metadata?.merged_chat?.title}
+                        nodes={mergedNodes}
+                        defaultExpanded={true}
+                        imageAttachments={imgAtts}
+                        settings={settings}
+                        onPreviewImage={(url) => setLightboxUrl(url)}
+                      />
+                    )}
+                  </>
+                );
+              })()}
 
               {inspectedMsg.metadata?.triage && inspectedMsg.metadata.triage.length > 0 && (
                 <TriageSuggestionCard

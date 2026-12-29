@@ -115,6 +115,27 @@ export function createApiClient(settings: AppSettings) {
         body: { ...input, actor: "human" },
       }),
 
+    updateGroup: (
+      id: string,
+      input: Partial<{
+        name: string;
+        description: string;
+        color: string;
+        sort_order: number;
+        archived: boolean;
+      }>
+    ) =>
+      reqJson<{ group: ProjectGroup }>(`/api/v1/groups/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: { ...input, actor: "human" },
+      }),
+
+    deleteGroup: (id: string) =>
+      reqJson<{ ok: boolean; id: string }>(
+        `/api/v1/groups/${encodeURIComponent(id)}?actor=human`,
+        { method: "DELETE" }
+      ),
+
     createProject: (input: {
       group_id: string;
       name: string;
@@ -131,6 +152,7 @@ export function createApiClient(settings: AppSettings) {
     updateProject: (
       id: string,
       input: Partial<{
+        group_id: string;
         name: string;
         status: ProjectStatus;
         brief: string;
@@ -143,6 +165,12 @@ export function createApiClient(settings: AppSettings) {
         body: { ...input, actor: "human" },
       }),
 
+    deleteProject: (id: string) =>
+      reqJson<{ ok: boolean; id: string }>(
+        `/api/v1/projects/${encodeURIComponent(id)}?actor=human`,
+        { method: "DELETE" }
+      ),
+
     addDecision: (
       projectId: string,
       input: { title: string; decision: string; rationale?: string }
@@ -153,6 +181,24 @@ export function createApiClient(settings: AppSettings) {
           method: "POST",
           body: { ...input, decided_by: "human", actor: "human" },
         }
+      ),
+
+    updateDecision: (
+      id: string,
+      input: Partial<{ title: string; decision: string; rationale: string }>
+    ) =>
+      reqJson<{ decision: ProjectDecision }>(
+        `/api/v1/decisions/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          body: { ...input, actor: "human" },
+        }
+      ),
+
+    deleteDecision: (id: string) =>
+      reqJson<{ ok: boolean; id: string }>(
+        `/api/v1/decisions/${encodeURIComponent(id)}?actor=human`,
+        { method: "DELETE" }
       ),
 
     createTask: (input: {
@@ -250,6 +296,24 @@ export function createApiClient(settings: AppSettings) {
         method: "POST",
         body: { ...input, actor: "human" },
       }),
+
+    updateEvent: (
+      id: string,
+      input: Partial<{
+        title: string;
+        event_type: EventType;
+        start_at: string;
+        notes: string;
+        remind_at: string | null;
+      }>
+    ) =>
+      reqJson<{ event: ScheduleEvent }>(
+        `/api/v1/schedule/events/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          body: { ...input, actor: "human" },
+        }
+      ),
 
     deleteEvent: (id: string) =>
       reqJson(`/api/v1/schedule/events/${encodeURIComponent(id)}?actor=human`, {

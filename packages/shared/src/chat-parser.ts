@@ -220,29 +220,89 @@ export function parseMergedChat(input: ParseMergedChatInput): ParsedChatThread {
     }
 
     if (stats.count === 0) {
-      const rawLines = raw
-        .split(/\r?\n/)
-        .map((l) => l.trimEnd())
-        .filter((l) => l.trim().length > 0);
-
+      // Group consecutive lines belonging to the same sender into one readable message
+      const rawLines = raw.split(/\r?\n/);
       stats.maxDepth = 1;
-      for (const rawLine of rawLines) {
-        stats.count += 1;
-        const trimmed = rawLine.trim();
-        const speakerMatch = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(trimmed);
+
+      const parseHeaderLine = (
+        line: string
+      ): { sender: string; timestamp?: string; rest: string } | null => {
+        const trimmed = line.trim();
+        if (!trimmed) return null;
+        // Pattern 1: "张三 2026-12-28 14:23" or "张三 14:23:05" (optional trailing colon)
+        const tsMatch =
+          /^([^\s:：\[\]()（）]{1,24})\s+\(?(\d{2,4}[-/年]\d{1,2}[-/月]\d{1,2}日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?)\)?\s*[:：]?\s*(.*)$/.exec(
+            trimmed
+          );
+        if (tsMatch) {
+          return {
+            sender: tsMatch[1].trim(),
+            timestamp: tsMatch[2].trim(),
+            rest: tsMatch[3].trim(),
+          };
+        }
+        // Pattern 2: strict "发言人: 内容" — skip URLs, numbered lists, bullets, and section headings ending with colon
+        if (/^(https?:|ftp:|mailto:)/i.test(trimmed)) return null;
+        if (/^(\d+[.)、]|[-•*+>])/.test(trimmed)) return null;
+        const speakerMatch = /^([^\s:：]{1,18})[:：]\s*(.+)$/.exec(trimmed);
         if (speakerMatch) {
-          participants.add(speakerMatch[1].trim());
-          collectedNodes.push({
-            sender: speakerMatch[1].trim(),
-            content: speakerMatch[2].trim(),
-          });
+          const sender = speakerMatch[1].trim();
+          const rest = speakerMatch[2].trim();
+          if (sender && rest) {
+            return { sender, rest };
+          }
+        }
+        return null;
+      };
+
+      const grouped: ChatMessageNode[] = [];
+      let current: ChatMessageNode | null = null;
+
+      for (const rawLine of rawLines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          if (current && !current.content.endsWith("\n\n")) {
+            current.content += "\n";
+          }
+          continue;
+        }
+        const header = parseHeaderLine(trimmed);
+        if (header) {
+          if (current) {
+            current.content = current.content.replace(/\n{3,}/g, "\n\n").trim();
+            grouped.push(current);
+          }
+          participants.add(header.sender);
+          current = {
+            sender: header.sender,
+            ...(header.timestamp ? { timestamp: header.timestamp } : {}),
+            content: header.rest,
+          };
+        } else if (current) {
+          current.content = current.content
+            ? `${current.content}\n${trimmed}`
+            : trimmed;
         } else {
-          collectedNodes.push({
+          current = {
             sender: "消息",
             content: trimmed,
-          });
+          };
         }
-        lines.push(trimmed);
+      }
+      if (current) {
+        current.content = current.content.replace(/\n{3,}/g, "\n\n").trim();
+        if (current.content) grouped.push(current);
+      }
+
+      for (const node of grouped) {
+        stats.count += 1;
+        collectedNodes.push(node);
+        if (node.sender === "消息" && !node.timestamp) {
+          lines.push(node.content);
+        } else {
+          const ts = node.timestamp ? ` (${node.timestamp})` : "";
+          lines.push(`${node.sender}${ts}: ${node.content}`);
+        }
       }
     }
   }
