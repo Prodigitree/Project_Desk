@@ -2299,20 +2299,47 @@ collabRouter.post("/ping", async (c) => {
     })
   );
 
-  // Check local daemon / non-web device heartbeat within 15 minutes
+  // Check real local-daemon heartbeat within 2 minutes
   let localOnline = false;
+  let daemonAgents: string[] = [];
+  let daemonHost = "";
   try {
-    const devRow = (await db
-      .prepare(
-        `SELECT MAX(last_active_at) AS last_seen FROM device_preferences WHERE platform != 'web'`
-      )
-      .first()) as { last_seen?: string | null } | null;
-    if (devRow?.last_seen) {
-      const ageMs = Date.now() - Date.parse(String(devRow.last_seen));
-      localOnline = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 15 * 60_000;
+    const hbRow = (await db
+      .prepare(`SELECT value_json FROM user_settings WHERE key = 'local_daemon_heartbeat'`)
+      .first()) as { value_json?: string | null } | null;
+    if (hbRow?.value_json) {
+      const hb = JSON.parse(hbRow.value_json) as {
+        last_seen?: string;
+        agents?: string[];
+        host?: string;
+      };
+      const ageMs = hb.last_seen ? Date.now() - Date.parse(hb.last_seen) : Infinity;
+      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 2 * 60_000) {
+        localOnline = true;
+        daemonAgents = Array.isArray(hb.agents)
+          ? hb.agents.map((a) => String(a).toLowerCase())
+          : [];
+        daemonHost = typeof hb.host === "string" ? hb.host : "";
+      }
     }
   } catch {
     localOnline = false;
+  }
+  // Fallback: check legacy non-web device heartbeat within 15 minutes
+  if (!localOnline) {
+    try {
+      const devRow = (await db
+        .prepare(
+          `SELECT MAX(last_active_at) AS last_seen FROM device_preferences WHERE platform != 'web'`
+        )
+        .first()) as { last_seen?: string | null } | null;
+      if (devRow?.last_seen) {
+        const ageMs = Date.now() - Date.parse(String(devRow.last_seen));
+        localOnline = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 15 * 60_000;
+      }
+    } catch {
+      localOnline = false;
+    }
   }
 
   const members: Record<string, PingStatus> = {};
@@ -2411,13 +2438,23 @@ collabRouter.post("/ping", async (c) => {
             : "远程 MCP 就绪（本地 CLI 未连接）",
         };
       } else {
-        members[m.id] = localOnline ? "online" : "offline";
+        const hasSpecificList = localOnline && daemonAgents.length > 0;
+        const memberIdLower = m.id.toLowerCase();
+        const isCliDetected = hasSpecificList
+          ? daemonAgents.includes(memberIdLower) ||
+            (memberIdLower === "gemini" && daemonAgents.includes("gemini-cli"))
+          : localOnline;
+        members[m.id] = isCliDetected ? "online" : "offline";
         memberDetails[m.id] = {
           configured: true,
           status: members[m.id],
-          reason: localOnline
-            ? "本地守护进程在线"
-            : "未检测到本机心跳（电脑离线或未启动守护进程）",
+          reason: isCliDetected
+            ? daemonHost
+              ? `本地 CLI 在线（${daemonHost}）`
+              : "本地守护进程在线"
+            : hasSpecificList
+              ? `守护进程在线，但本机未检测到 ${m.id} CLI`
+              : "未检测到本机心跳（电脑离线或未启动守护进程）",
         };
       }
     })
@@ -2521,4 +2558,30 @@ collabRouter.post("/ping", async (c) => {
       },
     },
   });
+});
+
+// Local daemon heartbeat (reports detected CLIs so Ping reflects true online status)
+collabRouter.post("/heartbeat", async (c) => {
+  const db = c.env.DB;
+  const body = (await c.req.json().catch(() => ({}))) as {
+    agents?: unknown;
+    host?: unknown;
+    platform?: unknown;
+  };
+  const agents = Array.isArray(body.agents)
+    ? body.agents.map((a) => String(a).trim().toLowerCase()).filter(Boolean)
+    : [];
+  const host = typeof body.host === "string" ? body.host.trim().slice(0, 80) : "";
+  const platform = typeof body.platform === "string" ? body.platform.trim().slice(0, 32) : "";
+  const ts = nowIso();
+  const valueJson = JSON.stringify({ agents, host, platform, last_seen: ts });
+  await db
+    .prepare(
+      `INSERT INTO user_settings (key, value_json, updated_at)
+       VALUES ('local_daemon_heartbeat', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .bind(valueJson, ts)
+    .run();
+  return c.json({ ok: true, last_seen: ts, agents });
 });

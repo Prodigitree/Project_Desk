@@ -511,6 +511,21 @@ function createApiHelpers(apiUrl: string, apiToken: string) {
         throw new Error(`回写失败 HTTP ${res.status}: ${text.slice(0, 120)}`);
       }
     },
+    sendHeartbeat: async (payload: {
+      agents: string[];
+      host: string;
+      platform: string;
+    }) => {
+      try {
+        await fetch(`${base}/api/v1/collab/heartbeat`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // non-fatal
+      }
+    },
   };
 }
 
@@ -582,11 +597,23 @@ async function main(): Promise<void> {
 
   let projects = await api.listProjects();
   let lastProjectSync = Date.now();
+  let lastHeartbeat = 0;
+  const heartbeatPayload = {
+    agents: agents.map((a) => a.id),
+    host: os.hostname(),
+    platform: process.platform,
+  };
+  await api.sendHeartbeat(heartbeatPayload);
+  lastHeartbeat = Date.now();
   const inFlight = new Set<string>();
   const runOnce = process.argv.includes("--once");
 
   do {
     try {
+      if (Date.now() - lastHeartbeat > 20_000) {
+        await api.sendHeartbeat(heartbeatPayload);
+        lastHeartbeat = Date.now();
+      }
       if (Date.now() - lastProjectSync > 5 * 60 * 1000) {
         projects = await api.listProjects();
         lastProjectSync = Date.now();
