@@ -529,14 +529,6 @@ export function TaskTableView({
               {section.tasks.length}
             </span>
           </div>
-          <div className={`${metaGridCls} text-[11px] font-medium text-desk-muted`}>
-            <span className="text-center">级别</span>
-            <span className="hidden sm:inline">状态</span>
-            <span className="hidden sm:inline text-left">
-              {compact ? "" : "负责人"}
-            </span>
-            <span className="text-right">截止</span>
-          </div>
         </div>
 
         <div className="divide-y divide-desk-border/70">
