@@ -27,11 +27,15 @@ jobs:
           cache: "npm"
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Install dependencies
-        run: npm ci
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      - name: Install dependencies & prebuild workspaces
+        run: |
+          npm ci
+          npm run build
 
       - name: Build & release Tauri desktop app
         uses: tauri-apps/tauri-action@v0
@@ -49,7 +53,6 @@ jobs:
           args: ${{ matrix.args }}
 
   build-android:
-    needs: build-desktop
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +75,28 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/desktop/src-tauri/tauri.conf.json', 'apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Cache Android NDK
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          key: android-ndk-27.2.12479018
+
       - name: Install Android NDK
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
         run: sdkmanager "ndk;27.2.12479018"
         env:
           JAVA_HOME: ${{ env.JAVA_HOME }}
@@ -82,22 +106,31 @@ jobs:
           npm ci
           npm run build
 
-      - name: Init & build Android APK
+      - name: Init & build slim Release Android APK
         working-directory: apps/desktop
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
           npx tauri android init --ci
-          npx tauri android build --apk --debug --target aarch64
+          npx tauri android build --apk --target aarch64
 
-      - name: Upload APK to release
+      - name: Sign & upload APK to release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          APK_PATH=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -n "$APK_PATH" ]; then
-            OUT_APK="Daily-Project-Desk-${GITHUB_REF_NAME}-android-arm64.apk"
-            cp "$APK_PATH" "$OUT_APK"
-            gh release upload "${GITHUB_REF_NAME}" "$OUT_APK" --clobber
+          APK_PATH=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No release APK found"
+            exit 1
           fi
+          BUILD_TOOLS=$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)
+          ALIGNED_APK="/tmp/project-desk-aligned.apk"
+          OUT_APK="Daily-Project-Desk-${GITHUB_REF_NAME}-android-arm64.apk"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$APK_PATH" "$ALIGNED_APK"
+          KS="/tmp/project-desk-release.keystore"
+          keytool -genkeypair -v -keystore "$KS" -storepass android123 -alias projectdesk -keypass android123 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Project Desk,O=Prodigitree,C=CN"
+          "$BUILD_TOOLS/apksigner" sign --ks "$KS" --ks-pass pass:android123 --ks-key-alias projectdesk --key-pass pass:android123 --out "$OUT_APK" "$ALIGNED_APK"
+          rm -f "$KS" "$ALIGNED_APK"
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || gh release create "${GITHUB_REF_NAME}" --title "Daily: Project Desk ${GITHUB_REF_NAME}" --notes "See repository commits for full changelog."
+          gh release upload "${GITHUB_REF_NAME}" "$OUT_APK" --clobber

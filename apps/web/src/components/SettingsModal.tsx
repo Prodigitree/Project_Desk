@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LocalDaemonCard } from "./LocalDaemonCard";
 import {
   Bell,
   BookOpen,
@@ -42,7 +43,7 @@ import { COMMON_TIMEZONES, formatDateTimeInTz } from "../lib/time";
 import { RoundedSelect } from "./RoundedSelect";
 import type { ReminderRoutingMode } from "@project-desk/shared";
 
-const CURRENT_VERSION = "0.25.17";
+const CURRENT_VERSION = "0.25.18";
 const GITHUB_REPO = "Prodigitree/Project_Desk";
 
 type SettingsTab =
@@ -1645,6 +1646,12 @@ export function SettingsModal({
                 </div>
               );
             })()}
+
+            <LocalDaemonCard
+              apiUrl={draft.apiUrl}
+              apiToken={draft.apiToken}
+              cardClassName={CARD_CLS}
+            />
 
             {memberError && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300">

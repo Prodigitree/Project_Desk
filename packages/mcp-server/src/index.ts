@@ -40,7 +40,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.25.17",
+  version: "0.25.18",
 });
 
 // 1. Fast Global Snapshot
