@@ -6,6 +6,7 @@ import {
   Maximize2,
   Plus,
   RefreshCw,
+  X,
 } from "lucide-react";
 import type { AppSettings, DayInfo, ProjectGroup, ScheduleEvent, Task } from "../lib/types";
 import { EVENT_TYPE_LABELS, resolveActorLabel } from "../lib/types";
@@ -79,6 +80,28 @@ export function WidgetView({
     }
   };
 
+  const handleClose = async () => {
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+    }).__TAURI_INTERNALS__;
+    if (typeof internals?.invoke === "function") {
+      try {
+        await internals.invoke("plugin:window|hide", { label: "widget" });
+        return;
+      } catch {
+        try {
+          await internals.invoke("plugin:window|close", { label: "widget" });
+          return;
+        } catch {
+          // fall through to main view
+        }
+      }
+    }
+    onOpenMain();
+  };
+
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-sm flex-col border border-desk-border bg-desk-surface/90 text-desk-ink shadow-2xl backdrop-blur-xl">
       {/* Draggable Title Bar (Tauri frameless window) */}
@@ -116,6 +139,13 @@ export function WidgetView({
             className="rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
           >
             <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => void handleClose()}
+            title="关闭小组件"
+            className="rounded p-1 text-slate-300 hover:bg-rose-500/80 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -176,7 +206,29 @@ export function WidgetView({
         {activeTasks.map((t) => {
           const group = groupMap.get(t.group_id);
           const parent = t.parent_id ? taskMap.get(t.parent_id) : undefined;
-          return (
+          const handleClose = async () => {
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+    }).__TAURI_INTERNALS__;
+    if (typeof internals?.invoke === "function") {
+      try {
+        await internals.invoke("plugin:window|hide", { label: "widget" });
+        return;
+      } catch {
+        try {
+          await internals.invoke("plugin:window|close", { label: "widget" });
+          return;
+        } catch {
+          // fall through to main view
+        }
+      }
+    }
+    onOpenMain();
+  };
+
+  return (
             <div
               key={t.id}
               className="flex items-start gap-2.5 px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-900/60"

@@ -31,7 +31,7 @@
         "alwaysOnTop": true,
         "decorations": false,
         "resizable": true,
-        "visible": true
+        "visible": false
       }
     ],
     "security": {
