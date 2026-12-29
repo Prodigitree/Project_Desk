@@ -387,7 +387,7 @@ describe("Project Desk API integration", () => {
       /project-desk-backup\.json/
     );
     const dump = (await exportRes.json()) as any;
-    assert.equal(dump.version, "0.25.16");
+    assert.equal(dump.version, "0.25.17");
     assert.equal(dump.groups.length, 1);
     assert.equal(dump.tasks.length, 1);
     assert.ok(dump.readable_logs.length >= 2);
@@ -695,7 +695,7 @@ describe("Project Desk API integration", () => {
     const exportRes = await app.request("/api/v1/export", {}, env);
     assert.equal(exportRes.status, 200);
     const exported = (await exportRes.json()) as any;
-    assert.equal(exported.version, "0.25.16");
+    assert.equal(exported.version, "0.25.17");
     assert.ok(Array.isArray(exported.memories));
     assert.equal(exported.collab_messages.length, 1);
 
@@ -1183,7 +1183,7 @@ describe("Project Desk API integration", () => {
 
     const healthRes = await app.request("/health", {}, env);
     assert.equal(healthRes.status, 200);
-    assert.equal(((await healthRes.json()) as any).version, "0.25.16");
+    assert.equal(((await healthRes.json()) as any).version, "0.25.17");
 
     // Wrong tokens rejected
     const badQuery = await app.request(
@@ -1226,7 +1226,7 @@ describe("Project Desk API integration", () => {
     assert.equal(initRes.status, 200);
     const initData = (await initRes.json()) as any;
     assert.equal(initData.result.protocolVersion, "2025-03-26");
-    assert.equal(initData.result.serverInfo.version, "0.25.16");
+    assert.equal(initData.result.serverInfo.version, "0.25.17");
 
     // Notification without id returns 202
     const notifRes = await app.request(
@@ -2139,5 +2139,70 @@ describe("Project Desk API integration", () => {
       await app.request("/api/v1/schedule/events", {}, env)
     ).json()) as any;
     assert.equal(listAfterDelete.events.length, 0);
+  });
+
+  it("exposes unified shared MCP tool schemas with aligned params on /mcp", async () => {
+    const app = createApp();
+    const env: Env = {
+      DB: createTestD1(migrationPaths),
+      DEV_ALLOW_NO_AUTH: "true",
+    };
+
+    const metaRes = await app.request("/mcp", {}, env);
+    assert.equal(metaRes.status, 200);
+    const meta = (await metaRes.json()) as any;
+    assert.equal(meta.tools_count, 24);
+
+    const listRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      },
+      env
+    );
+    assert.equal(listRes.status, 200);
+    const listData = (await listRes.json()) as any;
+    const tools: Array<{ name: string; inputSchema: any }> = listData.result.tools;
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    assert.equal(tools.length, 24);
+
+    assert.ok(byName.get("desk_create_task")?.inputSchema.properties.recurrence_rule);
+    assert.ok(byName.get("desk_create_task")?.inputSchema.properties.subtasks);
+    assert.ok(byName.get("desk_update_task")?.inputSchema.properties.due_at);
+    assert.ok(byName.get("desk_get_logs")?.inputSchema.properties.group_id);
+    assert.ok(byName.get("desk_get_logs")?.inputSchema.properties.project_id);
+    assert.ok(byName.get("desk_post_collab")?.inputSchema.properties.reply_to_id);
+    assert.deepEqual(byName.get("desk_post_collab")?.inputSchema.required, ["content"]);
+    assert.ok(
+      byName
+        .get("desk_update_collab")
+        ?.inputSchema.properties.dispatch_status.enum.includes("failed")
+    );
+
+    // desk_post_collab should accept omitted sender and default it
+    const postRes = await app.request(
+      "/mcp",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "desk_post_collab",
+            arguments: { content: "统一 MCP 校验消息", actor: "gemini" },
+          },
+        }),
+      },
+      env
+    );
+    assert.equal(postRes.status, 200);
+    const postRpc = (await postRes.json()) as any;
+    assert.equal(postRpc.result.isError, false);
+    const createdMsg = JSON.parse(postRpc.result.content[0].text).message;
+    assert.equal(createdMsg.sender, "gemini");
   });
 });

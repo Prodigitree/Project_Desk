@@ -40,7 +40,7 @@ function okJson(data: unknown) {
 
 const server = new McpServer({
   name: "project-desk",
-  version: "0.25.16",
+  version: "0.25.17",
 });
 
 // 1. Fast Global Snapshot
@@ -85,6 +85,7 @@ server.tool(
     name: z.string().min(1).max(80).describe("项目组名称，中英或拼音均可"),
     description: z.string().max(500).optional(),
     color: z.string().max(32).optional(),
+    sort_order: z.number().int().optional(),
     actor: z.string().optional().describe("操作者标识，例如 antigravity / gemini / codex / deepseek"),
   },
   async (args) => {
@@ -107,6 +108,7 @@ server.tool(
     brief: z.string().max(2000).optional().describe("项目全局简报：目标、现状、关键约束"),
     repo_url: z.string().nullable().optional(),
     workspace_path: z.string().nullable().optional(),
+    sort_order: z.number().int().optional(),
     actor: z.string().optional(),
   },
   async (args) => {
@@ -123,11 +125,13 @@ server.tool(
   "更新项目状态、简报（brief）、仓库地址等。",
   {
     id: z.string().min(1),
+    group_id: z.string().min(1).optional(),
     name: z.string().min(1).max(120).optional(),
     status: ProjectStatusSchema.optional(),
     brief: z.string().max(2000).optional(),
     repo_url: z.string().nullable().optional(),
     workspace_path: z.string().nullable().optional(),
+    sort_order: z.number().int().optional(),
     actor: z.string().optional(),
   },
   async ({ id, ...rest }) => {
@@ -460,7 +464,7 @@ server.tool(
     dispatch_status: CollabDispatchStatusSchema.optional(),
     verdict: CollabVerdictSchema.nullable().optional(),
     linked_task_id: z.string().nullable().optional(),
-    reply_to_id: z.string().nullable().optional(),
+    reply_to_id: z.string().nullable().optional().describe("回复的原消息 ID（填写后自动结束原消息计时并标记为待验收）"),
     actor: z.string().optional(),
   },
   async (args) => {
@@ -595,7 +599,7 @@ function scanLocalWorkspaces(extraRoots: string[] = []): string[] {
 
 server.tool(
   "desk_sync_local_projects",
-  "扫描本机 Codex（~/.codex/config.toml）与工作区目录，与 Project Desk 项目两两对齐；可选应用 workspace_path 绑定并写入 .project-desk.json 锚点。",
+  "[仅本地 stdio] 扫描本机 Codex（~/.codex/config.toml）与工作区目录，与 Project Desk 项目两两对齐；可选应用 workspace_path 绑定并写入 .project-desk.json 锚点。",
   {
     extra_roots: z.array(z.string()).optional(),
     apply_bindings: z
