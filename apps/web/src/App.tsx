@@ -343,6 +343,28 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  // Auto-start local-daemon on desktop launch when enabled in preferences
+  const didAutoStartDaemonRef = useRef(false);
+  useEffect(() => {
+    if (didAutoStartDaemonRef.current) return;
+    const inv = getTauriInvoke();
+    if (!inv || !settings.apiUrl?.trim() || !settings.apiToken?.trim()) return;
+    didAutoStartDaemonRef.current = true;
+    void inv<{ supported: boolean; running: boolean; node_available: boolean; auto_start?: boolean }>(
+      "daemon_status"
+    )
+      .then((st) => {
+        if (st.supported && st.auto_start && st.node_available && !st.running) {
+          return inv("daemon_start", {
+            apiUrl: settings.apiUrl.trim(),
+            apiToken: settings.apiToken.trim(),
+          });
+        }
+        return undefined;
+      })
+      .catch(() => {});
+  }, [settings.apiUrl, settings.apiToken]);
+
   const handleToggleDesktopWidget = async () => {
     const inv = getTauriInvoke();
     if (!inv) {
@@ -497,7 +519,7 @@ export function App() {
               <h1 className="text-sm font-bold leading-tight text-slate-900 dark:text-slate-100">
                 Project Desk
               </h1>
-              <span className="text-[11px] font-medium text-desk-muted">v0.25.21</span>
+              <span className="text-[11px] font-medium text-desk-muted">v0.25.22</span>
             </div>
           </div>
           <button

@@ -10,11 +10,14 @@ pub struct DaemonStatus {
     script_path: Option<String>,
     logs: Vec<String>,
     last_error: Option<String>,
+    auto_start: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct DesktopPrefs {
     pub widget_show_on_startup: bool,
+    #[serde(default)]
+    pub daemon_auto_start: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -289,6 +292,7 @@ mod desktop_daemon {
             .script_path
             .clone()
             .or_else(|| resolve_script_path(&app).map(|p| p.display().to_string()));
+        let prefs = load_prefs(&app);
         DaemonStatus {
             supported: true,
             running: inner.child.is_some(),
@@ -298,6 +302,7 @@ mod desktop_daemon {
             script_path: script,
             logs: inner.logs.iter().cloned().collect(),
             last_error: inner.last_error.clone(),
+            auto_start: prefs.daemon_auto_start,
         }
     }
 
@@ -400,6 +405,61 @@ mod desktop_daemon {
     }
 
     #[tauri::command]
+    pub fn daemon_set_auto_start(
+        app: AppHandle,
+        state: State<'_, DaemonState>,
+        enabled: bool,
+    ) -> DaemonStatus {
+        let mut prefs = load_prefs(&app);
+        prefs.daemon_auto_start = enabled;
+        save_prefs(&app, &prefs);
+        daemon_status(app, state)
+    }
+
+    #[tauri::command]
+    pub fn daemon_doctor(
+        app: AppHandle,
+        state: State<'_, DaemonState>,
+        api_url: String,
+        api_token: String,
+    ) -> Result<String, String> {
+        if !cmd_exists("node") {
+            return Err("未检测到 Node.js".to_string());
+        }
+        let script_path = resolve_script_path(&app)
+            .ok_or_else(|| "未找到 local-daemon/index.js 资源文件".to_string())?;
+        let mut cmd = Command::new("node");
+        cmd.arg(&script_path).arg("--doctor");
+        if !api_url.trim().is_empty() {
+            cmd.env("PROJECT_DESK_API_URL", api_url.trim());
+        }
+        if !api_token.trim().is_empty() {
+            cmd.env("PROJECT_DESK_API_TOKEN", api_token.trim());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd
+            .output()
+            .map_err(|e| format!("执行 --doctor 失败：{e}"))?;
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .trim()
+        .to_string();
+        let mut inner = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        push_log(&mut inner, "[doctor] 诊断结果：".to_string());
+        for line in combined.lines() {
+            push_log(&mut inner, line.to_string());
+        }
+        Ok(combined)
+    }
+
+    #[tauri::command]
     pub async fn desktop_check_update(app: AppHandle) -> Result<super::DesktopUpdateInfo, String> {
         use tauri_plugin_updater::UpdaterExt;
         let current_version = app.package_info().version.to_string();
@@ -450,6 +510,7 @@ mod mobile_stub {
             script_path: None,
             logs: vec![],
             last_error: None,
+            auto_start: false,
         }
     }
 
@@ -461,6 +522,16 @@ mod mobile_stub {
     #[tauri::command]
     pub fn daemon_stop() -> DaemonStatus {
         daemon_status()
+    }
+
+    #[tauri::command]
+    pub fn daemon_set_auto_start(_enabled: bool) -> DaemonStatus {
+        daemon_status()
+    }
+
+    #[tauri::command]
+    pub fn daemon_doctor(_api_url: String, _api_token: String) -> Result<String, String> {
+        Err("移动端不支持本地 CLI 诊断".to_string())
     }
 
     #[tauri::command]
@@ -514,6 +585,8 @@ pub fn run() {
                 desktop_daemon::daemon_status,
                 desktop_daemon::daemon_start,
                 desktop_daemon::daemon_stop,
+                desktop_daemon::daemon_set_auto_start,
+                desktop_daemon::daemon_doctor,
                 desktop_daemon::widget_get_state,
                 desktop_daemon::widget_toggle,
                 desktop_daemon::widget_set_startup,
@@ -538,6 +611,8 @@ pub fn run() {
                 mobile_stub::daemon_status,
                 mobile_stub::daemon_start,
                 mobile_stub::daemon_stop,
+                mobile_stub::daemon_set_auto_start,
+                mobile_stub::daemon_doctor,
                 mobile_stub::widget_get_state,
                 mobile_stub::widget_toggle,
                 mobile_stub::widget_set_startup,

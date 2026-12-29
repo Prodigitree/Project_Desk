@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, RefreshCw, Square, Terminal } from "lucide-react";
+import { Play, RefreshCw, Square, Stethoscope, Terminal } from "lucide-react";
 
 interface DaemonStatus {
   supported: boolean;
@@ -10,6 +10,7 @@ interface DaemonStatus {
   script_path: string | null;
   logs: string[];
   last_error: string | null;
+  auto_start?: boolean;
 }
 
 type TauriInvoke = <T = unknown>(
@@ -101,6 +102,40 @@ export function LocalDaemonCard({
     }
   };
 
+  const handleToggleAutoStart = async () => {
+    if (!invoke || !status) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await invoke<DaemonStatus>("daemon_set_auto_start", {
+        enabled: !status.auto_start,
+      });
+      setStatus(next);
+    } catch (err) {
+      setError(typeof err === "string" ? err : err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDoctor = async () => {
+    if (!invoke) return;
+    setBusy(true);
+    setError(null);
+    setShowLogs(true);
+    try {
+      await invoke<string>("daemon_doctor", {
+        apiUrl: apiUrl.trim(),
+        apiToken: apiToken.trim(),
+      });
+      await refresh();
+    } catch (err) {
+      setError(typeof err === "string" ? err : err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const running = Boolean(status?.running);
   const logs = status?.logs ?? [];
 
@@ -127,6 +162,27 @@ export function LocalDaemonCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || !status}
+            onClick={() => void handleToggleAutoStart()}
+            className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+              status?.auto_start
+                ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                : "border-desk-border bg-desk-surface text-desk-muted hover:text-desk-ink"
+            }`}
+          >
+            {status?.auto_start ? "随应用自启：开" : "随应用自启：关"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || (status ? !status.node_available : false)}
+            onClick={() => void handleDoctor()}
+            className="inline-flex items-center gap-1 rounded-lg border border-desk-border bg-desk-surface px-2 py-1 text-[11px] font-medium text-desk-muted hover:text-desk-ink disabled:opacity-50"
+          >
+            <Stethoscope className="h-3 w-3" />
+            诊断
+          </button>
           <button
             type="button"
             onClick={() => setShowLogs((v) => !v)}
